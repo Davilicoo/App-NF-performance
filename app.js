@@ -286,6 +286,35 @@ function readImage(file, max = 600) {
 const payable = () => !!S.settings.onlinePayments;
 
 /* =========================================================================
+ * INSTALAR LA APP (PWA)
+ * ========================================================================= */
+let installPrompt = null; // aviso de instalación de Chrome/Edge/Android, guardado para lanzarlo con nuestro botón
+const isStandalone = () => matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
+const isIOS = () => /iphone|ipad|ipod/i.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+const INSTALL_KEY = 'nf-install-dismissed';
+function installDismissed() {
+  try { return Date.now() - Number(localStorage.getItem(INSTALL_KEY) || 0) < 30 * 864e5; } catch { return false; }
+}
+const canInstall = () => !isStandalone() && (installPrompt || isIOS());
+function installBanner() {
+  if (!canInstall() || installDismissed()) return '';
+  return `<div class="card install"><img src="assets/icon-192.png" alt="">
+    <div class="grow"><b>Instala la app de NF</b><br><span class="small muted">Tenla en tu ${isIOS() ? 'iPhone' : 'pantalla de inicio'} como una app más, con el logo de NF.</span></div>
+    <button class="btn sm" data-act="install">${installPrompt ? 'Instalar' : 'Cómo instalar'}</button>
+    <button class="x" data-act="install-later" aria-label="Ahora no">×</button></div>`;
+}
+function modalInstallIOS() {
+  const share = '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-3px"><path d="M12 3v12"/><path d="m7 8 5-5 5 5"/><path d="M5 12v7a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-7"/></svg>';
+  openModal(`${modalHead('Instalar en iPhone')}
+    <ol class="steps">
+      <li>Abre esta página en <b>Safari</b> (no funciona desde Chrome ni desde Instagram).</li>
+      <li>Pulsa el botón <b>Compartir</b> ${share} (abajo en el centro de la pantalla).</li>
+      <li>Baja y pulsa <b>«Añadir a pantalla de inicio»</b>.</li>
+      <li>Pulsa <b>«Añadir»</b>. Ya tienes el icono de NF en tu iPhone.</li>
+    </ol>`);
+}
+
+/* =========================================================================
  * PANTALLAS DE ACCESO
  * ========================================================================= */
 function renderAuth() {
@@ -365,7 +394,7 @@ const VIEWS = {
     const bonos = S.userBonos.filter(b => b.userId === u.id && b.remaining > 0 && (!b.expiresAt || b.expiresAt >= todayISO()));
     const pct = p?.weekly ? Math.min(100, used / p.weekly * 100) : 0;
     const notes = S.notifications.filter(x => !x.readAt).slice(0, 3);
-    return `<div class="hello"><h1><small>${esc(S.settings.centerName)}</small>Hola, ${esc(u.name.split(' ')[0])}</h1></div>
+    return `${installBanner()}<div class="hello"><h1><small>${esc(S.settings.centerName)}</small>Hola, ${esc(u.name.split(' ')[0])}</h1></div>
     ${notes.length ? `<div class="card" style="margin-bottom:1rem;border-color:var(--brand)"><div class="row spread"><h3 style="margin:0">Avisos nuevos</h3><button class="linkbtn small" data-act="notifs">Ver todos</button></div>
       <ul class="list">${notes.map(x => `<li><span class="grow"><b>${esc(x.title)}</b><br><span class="small">${esc(x.body)}</span></span></li>`).join('')}</ul></div>` : ''}
     <div class="grid">
@@ -473,7 +502,7 @@ const VIEWS = {
     const pendingBonos = S.userBonos.filter(b => !b.paid);
     const debt = pending.reduce((t, a) => t + num(a.price), 0) + pendingBonos.reduce((t, b) => t + num(b.price), 0);
     const setup = !S.templates.length || !S.monitors.length || !clients().length;
-    return `<h1>${esc(fmtLong(today))}</h1>
+    return `${installBanner()}<h1>${esc(fmtLong(today))}</h1>
       ${setup ? `<div class="notice"><b>Primeros pasos:</b> ${!S.monitors.length ? '1) añade los <button class="linkbtn" data-act="nav" data-view="admin-monitors">monitores</button> con su foto; ' : ''}${!S.templates.length ? '2) crea el <button class="linkbtn" data-act="nav" data-view="admin-template">horario semanal</button>; ' : ''}${!clients().length ? '3) da de alta a los <button class="linkbtn" data-act="nav" data-view="admin-users">clientes</button> con su plan y sus horas fijas.' : ''}</div>` : ''}
       <div class="stats">
         <div class="stat"><b>${clients().filter(u => u.active).length}</b><span>Clientes activos</span></div>
@@ -905,7 +934,8 @@ function modalAccount() {
       ${field('Nueva contraseña (mínimo 8 caracteres)', '<input name="password" type="password" minlength="8" required autocomplete="new-password">')}
       ${field('Repítela', '<input name="password2" type="password" minlength="8" required autocomplete="new-password">')}
       <div class="actions"><button class="btn">Cambiar contraseña</button></div>
-    </form>`);
+    </form>
+    ${canInstall() ? '<div class="actions" style="justify-content:flex-start;border-top:1px solid var(--line);padding-top:1rem"><button class="btn ghost" data-act="install">Instalar la app en este dispositivo</button></div>' : ''}`);
 }
 
 /* =========================================================================
@@ -923,6 +953,16 @@ const ACTIONS = {
     if (unread()) act(() => rpc('mark_notifications_read'));
   },
   account: () => modalAccount(),
+  install: async () => {
+    if (!installPrompt) return modalInstallIOS();
+    closeModal();
+    installPrompt.prompt();
+    const { outcome } = await installPrompt.userChoice;
+    installPrompt = null;
+    if (outcome === 'accepted') toast('¡App instalada! Ya la tienes con el logo de NF.');
+    render();
+  },
+  'install-later': () => { try { localStorage.setItem(INSTALL_KEY, String(Date.now())); } catch { /* sin almacenamiento */ } render(); },
 
   /* cliente */
   book: d => act(() => withBonoConfirm(useBono => rpc('book_session', { p_session: d.id, p_use_bono: useBono })),
@@ -1193,6 +1233,12 @@ document.addEventListener('input', e => {
 document.addEventListener('visibilitychange', () => {
   if (document.visibilityState === 'visible' && authUser && ui.ready && !$('#modal').open) act(async () => {});
 });
+
+window.addEventListener('beforeinstallprompt', e => { e.preventDefault(); installPrompt = e; if (ui.ready) render(); });
+window.addEventListener('appinstalled', () => { installPrompt = null; if (ui.ready) render(); });
+if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) {
+  navigator.serviceWorker.register('sw.js').catch(err => console.warn('Service worker no registrado', err));
+}
 
 async function enterApp(user) {
   authUser = user; ui.ready = false; ui.noAccess = false; render();

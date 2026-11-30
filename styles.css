@@ -253,6 +253,14 @@ dialog::backdrop { background: rgba(12, 10, 6, .55); backdrop-filter: blur(2px);
 .x { border: 0; background: var(--surface-2); color: var(--ink); width: 36px; height: 36px; border-radius: 50%; font-size: 1.2rem; cursor: pointer; flex: none; }
 .preview { width: 104px; height: 104px; border-radius: 50%; object-fit: cover; box-shadow: 0 0 0 3px var(--surface), 0 0 0 5px var(--gold-soft); }
 
+/* instalar la app */
+.install { display: flex; align-items: center; gap: .8rem; margin-bottom: 1.2rem; flex-wrap: wrap; border: 1px solid transparent;
+  background: linear-gradient(var(--surface), var(--surface)) padding-box, var(--gold-grad) border-box; }
+.install img { width: 48px; height: 48px; border-radius: 50%; background: #fff; }
+.install .grow { flex: 1; min-width: 180px; }
+.steps { margin: 0; padding-left: 1.3rem; }
+.steps li { margin-bottom: .7rem; }
+
 /* avisos y estado de carga */
 .bell { position: relative; border: 1px solid rgba(246, 241, 231, .2); background: transparent; color: var(--head-ink); border-radius: 999px; width: 38px; height: 38px; cursor: pointer; display: grid; place-items: center; }
 .bell svg { width: 18px; height: 18px; }

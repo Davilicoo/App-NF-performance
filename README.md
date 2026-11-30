@@ -58,6 +58,13 @@ Prueba primero con claves `sk_test_` y la tarjeta 4242 4242 4242 4242. **Las dev
 - **Comprar bonos** y **pagar citas** online (si está activado).
 - **Cambiar su contraseña** pulsando su nombre.
 
+## Instalar la app (móvil y PC)
+La app se puede instalar como una «app web» (PWA), sin pasar por la App Store ni Google Play:
+- **Android y PC (Chrome o Edge):** en *Inicio* aparece el aviso «Instala la app de NF» con el botón **Instalar**. También está en *Mi cuenta* (pulsando tu nombre).
+- **iPhone/iPad:** solo desde **Safari**: botón *Compartir* → «Añadir a pantalla de inicio». La app muestra estos pasos al pulsar «Cómo instalar».
+
+Necesita internet para reservar y se actualiza sola. Archivos: `manifest.webmanifest`, `sw.js` (primero intenta la red; la copia guardada solo se usa sin conexión y nunca guarda datos de Supabase) e iconos en `assets/`.
+
 ## Seguridad
 Todas las reglas se comprueban **en el servidor** (`supabase/migrations/002_logic.sql`), no en el navegador:
 - Los clientes **no pueden escribir** directamente en reservas, citas, bonos ni lista de espera; solo pueden usar las funciones que validan cupo, plazas, horario y permisos.
