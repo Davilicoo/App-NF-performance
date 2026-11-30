@@ -293,8 +293,9 @@ function renderAuth() {
     <div class="card"><h2>${title}</h2>${body}</div></div>`;
   let html;
   if (!ui.hasAdmin) {
-    html = box('Puesta en marcha', `<p class="small muted">Todavía no hay cuenta de administración. Crea la tuya: será la única que pueda dar de alta a los clientes.</p>
+    html = box('Puesta en marcha', `<p class="small muted">Todavía no hay cuenta de administración. Crea la tuya con el código de puesta en marcha que te ha dado quien instaló la app. Solo sirve una vez.</p>
       <form data-form="bootstrap">
+        ${field('Código de puesta en marcha', '<input name="code" required autocomplete="off" placeholder="NF-…">')}
         ${field('Tu nombre', '<input name="name" required autocomplete="name">')}
         ${field('Email', '<input name="email" type="email" required autocomplete="email">')}
         ${field('Contraseña (mínimo 8 caracteres)', '<input name="password" type="password" minlength="8" required autocomplete="new-password">')}
@@ -1025,7 +1026,7 @@ const FORMS = {
   async bootstrap(fd) {
     if (fd.get('password') !== fd.get('password2')) throw new Error('Las contraseñas no coinciden');
     const email = fd.get('email').trim();
-    await fn('admin-users', { action: 'bootstrap', name: fd.get('name').trim(), email, password: fd.get('password') });
+    await fn('admin-users', { action: 'bootstrap', code: fd.get('code').trim(), name: fd.get('name').trim(), email, password: fd.get('password') });
     ui.hasAdmin = true;
     const { error } = await sb.auth.signInWithPassword({ email, password: fd.get('password') });
     if (error) throw error;

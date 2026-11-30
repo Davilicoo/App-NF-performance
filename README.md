@@ -11,8 +11,8 @@ Una aplicación web para gestionar los clientes, los planes, el horario de entre
 ### 1. Publicar la web
 Sube la carpeta a Netlify (arrastrando la carpeta en app.netlify.com o conectando este repositorio; no hace falta ningún comando de compilación). Apunta la dirección que te dé, por ejemplo `https://nf-performance.netlify.app`.
 
-### 2. Crear tu cuenta de administración. ¡Hazlo nada más publicar!
-Al abrir la app por primera vez aparece **«Puesta en marcha»**. La primera persona que rellene ese formulario será la administradora. Hazlo tú enseguida: mientras no exista ninguna administradora, cualquiera que conozca la dirección podría hacerlo antes.
+### 2. Crear tu cuenta de administración
+Al abrir la app por primera vez aparece **«Puesta en marcha»**. Para crear la cuenta de administración hace falta el **código de puesta en marcha** que te di por el chat (no está guardado en el repositorio). El código solo sirve una vez: después ya no se pueden crear más cuentas así. Las demás las das de alta tú desde *Usuarios*.
 
 ### 3. Ajustes en Supabase (supabase.com → proyecto nf-performance)
 - **Authentication → URL Configuration → Site URL**: pon la dirección de Netlify. Sin esto, el enlace de «He olvidado mi contraseña» llevará a una dirección que no existe.

@@ -1,5 +1,5 @@
 // Gestión de cuentas de acceso (necesita la clave de servicio, por eso no se hace desde el navegador).
-// Acciones: bootstrap (crear la primera administradora), create, set-password, set-email, delete.
+// Acciones: bootstrap (crear la primera administradora; exige el código guardado en app_secrets), create, set-password, set-email, delete.
 import { createClient } from 'npm:@supabase/supabase-js@2.45.4';
 
 const cors = {
@@ -32,11 +32,15 @@ Deno.serve(async (req) => {
     if (body.action === 'bootstrap') {
       const { data: admins } = await sb.from('profiles').select('id').eq('role', 'admin').limit(1);
       if (admins?.length) return json({ error: 'Ya existe una cuenta de administración' }, 403);
+      const { data: secret } = await sb.from('app_secrets').select('value').eq('key', 'bootstrap_code').maybeSingle();
+      const code = String(body.code ?? '').trim().toUpperCase();
+      if (!secret?.value || code !== secret.value.toUpperCase()) return json({ error: 'El código de puesta en marcha no es correcto' }, 403);
       if (!EMAIL_RE.test(email) || password.length < 8 || !name) return json({ error: 'Rellena nombre, email y una contraseña de al menos 8 caracteres' }, 400);
       const { data, error } = await sb.auth.admin.createUser({ email, password, email_confirm: true });
       if (error) return json({ error: translate(error.message) }, 400);
       const { error: e2 } = await sb.from('profiles').insert({ id: data.user.id, name, email, role: 'admin' });
       if (e2) { await sb.auth.admin.deleteUser(data.user.id); return json({ error: e2.message }, 500); }
+      await sb.from('app_secrets').delete().eq('key', 'bootstrap_code'); // un solo uso
       return json({ ok: true });
     }
 
