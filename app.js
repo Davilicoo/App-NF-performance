@@ -1,7 +1,6 @@
 /* NF Performance — gestión de usuarios, sesiones, citas, bonos y noticias.
- * Prototipo sin servidor: los datos se guardan en el navegador (localStorage).
- * Toda la lógica de negocio está en las secciones "REGLAS" para poder moverla
- * a un backend (p. ej. Supabase) sin rehacer la interfaz. */
+ * Los datos viven en Supabase. Las reglas (cupos, plazas, bonos, lista de espera, horarios)
+ * se comprueban en el servidor (supabase/migrations/002_logic.sql); aquí solo se muestran. */
 'use strict';
 
 /* =========================================================================
@@ -9,13 +8,12 @@
  * ========================================================================= */
 const $ = (s, r = document) => r.querySelector(s);
 const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-const uid = () => Math.random().toString(36).slice(2, 10) + Date.now().toString(36).slice(-4);
 const byId = (arr, id) => arr.find(x => x.id === id);
 const pad = n => String(n).padStart(2, '0');
 const toISO = d => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 const fromISO = s => { const [y, m, d] = s.split('-').map(Number); return new Date(y, m - 1, d); };
 const addDays = (s, n) => { const d = fromISO(s); d.setDate(d.getDate() + n); return toISO(d); };
-const weekday = s => { const w = fromISO(s).getDay(); return w === 0 ? 7 : w; }; // 1 = lunes … 7 = domingo
+const weekday = s => { const w = fromISO(s).getDay(); return w === 0 ? 7 : w; };
 const mondayOf = s => addDays(s, 1 - weekday(s));
 const todayISO = () => toISO(new Date());
 const toMin = t => { const [h, m] = t.split(':').map(Number); return h * 60 + m; };
@@ -27,105 +25,142 @@ const DAYS = ['Lunes', 'Martes', 'Miércoles', 'Jueves', 'Viernes', 'Sábado', '
 const DAYS_SHORT = ['Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb', 'Dom'];
 const fmtDate = s => fromISO(s).toLocaleDateString('es-ES', { weekday: 'short', day: 'numeric', month: 'short' });
 const fmtLong = s => fromISO(s).toLocaleDateString('es-ES', { weekday: 'long', day: 'numeric', month: 'long' });
+const fmtStamp = s => new Date(s).toLocaleString('es-ES', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
 const money = n => Number(n || 0).toLocaleString('es-ES', { style: 'currency', currency: 'EUR' });
 const initials = name => String(name || '?').trim().split(/\s+/).slice(0, 2).map(w => w[0]).join('').toUpperCase();
 const num = (v, def = 0) => { const n = Number(v); return Number.isFinite(n) ? n : def; };
+const camel = s => s.replace(/_([a-z])/g, (_, c) => c.toUpperCase());
+const cam = row => Object.fromEntries(Object.entries(row).map(([k, v]) => [camel(k), v]));
 
 /* =========================================================================
- * PERSISTENCIA
+ * SERVIDOR
  * ========================================================================= */
-const KEY = 'nf-performance-v1';
-const USER_KEY = 'nf-performance-user';
-function load() { try { const r = localStorage.getItem(KEY); return r ? JSON.parse(r) : null; } catch { return null; } }
-function save() {
-  try { localStorage.setItem(KEY, JSON.stringify(S)); }
-  catch { toast('No se ha podido guardar: el almacenamiento del navegador está lleno o bloqueado.', 'error'); }
+const sb = window.supabase.createClient(window.NF_CONFIG.supabaseUrl, window.NF_CONFIG.supabaseKey);
+let authUser = null;
+
+const ERRORS = {
+  COMPLETA: 'La sesión está completa',
+  NEEDS_BONO: 'Ya has usado las sesiones de tu plan esa semana',
+  'Invalid login credentials': 'Email o contraseña incorrectos',
+  'Failed to fetch': 'No hay conexión con el servidor',
+};
+const errMsg = e => { const m = String(e?.message || e || 'Error'); return ERRORS[m] || m; };
+const must = ({ data, error }) => { if (error) throw error; return data; };
+async function rpc(name, args = {}) { return must(await sb.rpc(name, args)); }
+async function fn(name, body) {
+  const { data, error } = await sb.functions.invoke(name, { body });
+  if (error) {
+    let msg = error.message;
+    try { const j = await error.context.json(); msg = j.error || msg; } catch { /* sin cuerpo */ }
+    throw new Error(msg);
+  }
+  if (data?.error) throw new Error(data.error);
+  return data;
 }
-function prefGet(k) { try { return localStorage.getItem(k); } catch { return null; } }
-function prefSet(k, v) { try { v == null ? localStorage.removeItem(k) : localStorage.setItem(k, v); } catch { /* sin almacenamiento */ } }
 
 /* =========================================================================
- * DATOS DE EJEMPLO
+ * ESTADO
  * ========================================================================= */
-function mkUser(o) {
-  return { id: uid(), name: '', email: '', phone: '', role: 'cliente', planId: null, active: true, fixedSlots: [], notes: '', createdAt: todayISO(), ...o };
-}
-function seed() {
-  const templates = [];
-  const daily = [['07:00', 'Funcional', 'm-ana'], ['09:00', 'Fuerza', 'm-javi'], ['18:00', 'HIIT', 'm-javi'], ['19:00', 'Funcional', 'm-ana'], ['20:00', 'Movilidad', 'm-ana']];
-  for (let d = 1; d <= 5; d++) for (const [time, title, monitorId] of daily) templates.push({ id: uid(), weekday: d, time, duration: 60, title, monitorId, capacity: 8 });
-  templates.push({ id: uid(), weekday: 6, time: '10:00', duration: 60, title: 'Funcional', monitorId: 'm-ana', capacity: 10 });
-  return {
-    version: 1,
-    settings: { centerName: 'NF Performance', openHour: 7, closeHour: 22, openDays: [1, 2, 3, 4, 5, 6], cancelHours: 2 },
-    plans: [
-      { id: 'p-platino', name: 'Platino', weekly: 2, individual: false, color: '#8a94a6' },
-      { id: 'p-bronce', name: 'Bronce', weekly: 3, individual: false, color: '#b87333' },
-      { id: 'p-plata', name: 'Plata', weekly: 4, individual: false, color: '#a8a9ad' },
-      { id: 'p-oro', name: 'Oro', weekly: null, individual: false, color: '#d4a017' },
-      { id: 'p-premium', name: 'Premium', weekly: null, individual: true, color: '#7c3aed' },
-    ],
-    services: [
-      { id: 's-quiro', name: 'Quiromasaje', price: 35, duration: 60 },
-      { id: 's-preso', name: 'Presoterapia', price: 15, duration: 30 },
-    ],
-    monitors: [
-      { id: 'm-ana', name: 'Ana', specialty: 'Funcional y fuerza', photo: '' },
-      { id: 'm-javi', name: 'Javi', specialty: 'HIIT y movilidad', photo: '' },
-    ],
-    users: [
-      mkUser({ id: 'u-admin', name: 'Administradora', role: 'admin' }),
-      mkUser({ id: 'u-laura', name: 'Laura Gómez', planId: 'p-platino', fixedSlots: [{ weekday: 1, time: '19:00' }, { weekday: 3, time: '19:00' }] }),
-      mkUser({ id: 'u-carlos', name: 'Carlos Ruiz', planId: 'p-bronce', fixedSlots: [{ weekday: 2, time: '07:00' }, { weekday: 4, time: '07:00' }] }),
-      mkUser({ id: 'u-marta', name: 'Marta López', planId: 'p-plata' }),
-      mkUser({ id: 'u-pedro', name: 'Pedro Sanz', planId: 'p-oro' }),
-      mkUser({ id: 'u-elena', name: 'Elena Martín', planId: 'p-premium' }),
-    ],
-    templates,
-    sessions: [],
-    generatedWeeks: [],
-    bookings: [],
-    appointments: [],
-    bonoTypes: [
-      { id: 'b-quiro5', name: 'Bono 5 quiromasajes', scope: 's-quiro', uses: 5, price: 160, validityDays: 180 },
-      { id: 'b-preso10', name: 'Bono 10 presoterapias', scope: 's-preso', uses: 10, price: 130, validityDays: 180 },
-      { id: 'b-extra4', name: 'Bono 4 sesiones extra', scope: 'entreno', uses: 4, price: 40, validityDays: 60 },
-    ],
-    userBonos: [],
-    news: [
-      { id: uid(), title: '¡Bienvenidos a la app de NF!', body: 'Desde aquí podéis reservar vuestras sesiones, desbloquear vuestras horas fijas cuando no podáis venir y pedir cita de quiromasaje o presoterapia.', image: '', pinned: true, date: todayISO() },
-    ],
-  };
-}
-
-let S = load() || seed();
+let S = {
+  settings: { centerName: 'NF Performance', openHour: 7, closeHour: 22, openDays: [1, 2, 3, 4, 5, 6], cancelHours: 2, onlinePayments: false },
+  plans: [], services: [], monitors: [], templates: [], bonoTypes: [], news: [], generatedWeeks: [], sessions: [],
+  bookings: [], userBonos: [], appointments: [], busy: [], users: [], waitlist: [], notifications: [],
+};
 const ui = {
-  userId: prefGet(USER_KEY),
-  view: null,
-  week: mondayOf(todayISO()),
-  svcId: null,
-  svcDate: todayISO(),
-  personalDate: todayISO(),
-  apptFilter: 'proximas',
+  view: null, week: mondayOf(todayISO()), svcId: null, svcDate: todayISO(), personalDate: todayISO(),
+  apptFilter: 'proximas', auth: 'login', hasAdmin: true, ready: false, noAccess: false,
 };
 
+/** Carga desde el servidor todo lo que el usuario puede ver (las reglas RLS filtran lo ajeno). */
+async function refresh() {
+  const today = todayISO();
+  const weeks = [mondayOf(today), ui.week, mondayOf(ui.personalDate)].sort();
+  const from = addDays(weeks[0], -28), to = addDays(weeks[weeks.length - 1], 13);
+  const q = p => p.then(must);
+  const [settings, plans, services, monitors, templates, bonoTypes, news, gw, sessions, bookings, userBonos, appts, busy, profiles, fixed, waitlist, notifs] = await Promise.all([
+    q(sb.from('settings').select('*').eq('id', 1).single()),
+    q(sb.from('plans').select('*').order('sort').order('name')),
+    q(sb.from('services').select('*').order('name')),
+    q(sb.from('monitors').select('*').order('name')),
+    q(sb.from('templates').select('*')),
+    q(sb.from('bono_types').select('*').order('name')),
+    q(sb.from('news').select('*').order('pinned', { ascending: false }).order('date', { ascending: false }).limit(40)),
+    q(sb.from('generated_weeks').select('monday').gte('monday', from)),
+    q(sb.from('sessions').select('*').gte('date', from).lte('date', to)),
+    q(sb.from('bookings').select('*, sessions!inner(date)').gte('sessions.date', from).lte('sessions.date', to)),
+    q(sb.from('user_bonos').select('*').order('purchased_at', { ascending: false })),
+    q(sb.from('appointments').select('*').or(`date.gte.${addDays(today, -60)},paid.eq.false`).order('date')),
+    q(sb.rpc('service_busy', { p_from: today, p_to: addDays(today, 120) })),
+    q(sb.from('profiles').select('*').order('name')),
+    q(sb.from('fixed_slots').select('*').order('weekday').order('time')),
+    q(sb.from('waitlist').select('*').order('created_at')),
+    q(sb.from('notifications').select('*').order('created_at', { ascending: false }).limit(30)),
+  ]);
+  S.settings = cam(settings);
+  S.plans = plans.map(cam); S.services = services.map(cam); S.monitors = monitors.map(cam);
+  S.templates = templates.map(cam); S.bonoTypes = bonoTypes.map(cam); S.news = news.map(cam);
+  S.generatedWeeks = gw.map(r => r.monday);
+  S.sessions = sessions.map(cam);
+  S.bookings = bookings.map(b => { const x = cam(b); delete x.sessions; return x; });
+  S.userBonos = userBonos.map(cam); S.appointments = appts.map(cam);
+  S.busy = busy.map(r => ({ serviceId: r.service_id, date: r.s_date, time: r.s_time, duration: r.s_duration }));
+  const fx = fixed.map(cam);
+  S.users = profiles.map(p => ({ ...cam(p), fixedSlots: fx.filter(f => f.userId === p.id) }));
+  S.waitlist = waitlist.map(cam); S.notifications = notifs.map(cam);
+}
+
+/** Asegura que existen en el servidor las sesiones de las semanas que se van a ver. */
+async function ensureWeeks() {
+  const need = [...new Set([mondayOf(todayISO()), ui.week, mondayOf(ui.personalDate)])].filter(w => !S.generatedWeeks.includes(w));
+  for (const w of need) await rpc('ensure_week', { p_monday: w });
+  return need.length > 0;
+}
+
+/** Recarga datos y vuelve a pintar. */
+async function go() {
+  await refresh();
+  if (await ensureWeeks()) await refresh();
+  render();
+}
+
+let busy = false;
+/** Ejecuta una acción con aviso de error y recarga. */
+async function act(work, okMsg) {
+  if (busy) return;
+  busy = true; document.body.classList.add('busy');
+  try {
+    const r = await work();
+    if (r !== false) { await go(); if (okMsg) toast(typeof okMsg === 'function' ? okMsg(r) : okMsg); }
+  } catch (e) {
+    console.error(e); toast(errMsg(e), 'error');
+    try { await go(); } catch { /* sin conexión */ }
+  } finally { busy = false; document.body.classList.remove('busy'); }
+}
+
+/** Intenta una reserva y, si hace falta bono, pregunta antes de gastarlo. */
+async function withBonoConfirm(call) {
+  try { return await call(false); } catch (e) {
+    if (e?.message !== 'NEEDS_BONO') throw e;
+    if (!confirm('Ya has usado las sesiones de tu plan esa semana. ¿Quieres gastar 1 uso de tu bono de sesiones?')) return false;
+    return await call(true);
+  }
+}
+
 /* =========================================================================
- * REGLAS: consultas
+ * CONSULTAS (para mostrar; el servidor vuelve a comprobarlo todo)
  * ========================================================================= */
-const me = () => byId(S.users, ui.userId);
+const me = () => byId(S.users, authUser?.id);
 const isAdmin = () => me()?.role === 'admin';
 const planOf = u => byId(S.plans, u?.planId);
 const monitorOf = id => byId(S.monitors, id);
 const serviceOf = id => byId(S.services, id);
-const userName = id => byId(S.users, id)?.name || 'Usuario eliminado';
+const userName = id => byId(S.users, id)?.name || '—';
 const clients = () => S.users.filter(u => u.role === 'cliente');
 const confirmedOf = s => S.bookings.filter(b => b.sessionId === s.id && b.status === 'confirmada');
-const taken = s => confirmedOf(s).length;
 const scopeLabel = scope => scope === 'entreno' ? 'Sesiones de entreno' : (serviceOf(scope)?.name || 'Servicio eliminado');
 const weeklyLabel = p => !p ? 'Sin plan' : (p.weekly == null ? 'Ilimitado' : `${p.weekly} sesiones/semana`);
+const unread = () => S.notifications.filter(n => !n.readAt).length;
 
-/** Sesiones del plan consumidas por un usuario en la semana que empieza en `monday`.
- *  No cuentan las sesiones gratuitas ni las pagadas con bono. */
 function weekUsed(userId, monday) {
   const end = addDays(monday, 6);
   return S.bookings.filter(b => {
@@ -134,47 +169,35 @@ function weekUsed(userId, monday) {
     return s && s.date >= monday && s.date <= end && s.status !== 'gratuita';
   }).length;
 }
-
-/** Bono activo con usos disponibles para un ámbito ('entreno' o id de servicio). Gasta primero el que antes caduca. */
 function activeBono(userId, scope, date) {
   return S.userBonos
     .filter(b => b.userId === userId && b.scope === scope && b.remaining > 0 && (!b.expiresAt || b.expiresAt >= date))
     .sort((a, b) => (a.expiresAt || '9999').localeCompare(b.expiresAt || '9999'))[0];
 }
-
-/** ¿Se puede cancelar/desbloquear todavía? (antelación mínima configurable; la administradora no tiene límite) */
 function canModify(date, time) {
   if (isAdmin()) return !isPast(date, time);
   return startsAt(date, time) - new Date() >= num(S.settings.cancelHours) * 3600e3;
 }
-
-/** Evalúa si un usuario puede reservar una sesión de grupo. */
+function evalQuota(u, date) {
+  const p = planOf(u);
+  if (p && p.weekly == null) return { ok: true };
+  if (p && weekUsed(u.id, mondayOf(date)) < p.weekly) return { ok: true };
+  const bono = activeBono(u.id, 'entreno', date);
+  if (bono) return { ok: true, bono };
+  return { ok: false, reason: p ? 'Ya has usado las sesiones de tu plan esa semana' : 'Sin plan ni bono de sesiones' };
+}
 function evalBooking(u, s) {
   if (!u || !u.active) return { ok: false, reason: 'Usuario dado de baja' };
   if (s.status === 'cerrada') return { ok: false, reason: 'Hora cerrada' };
   if (s.kind === 'individual') return { ok: false, reason: 'Entreno individual' };
   if (isPast(s.date, s.time)) return { ok: false, reason: 'Ya ha empezado' };
   if (S.bookings.some(b => b.sessionId === s.id && b.userId === u.id && b.status === 'confirmada')) return { ok: false, reason: 'Ya reservada' };
-  if (taken(s) >= s.capacity) return { ok: false, reason: 'Completa' };
+  if (s.taken >= s.capacity) return { ok: false, reason: 'Completa', full: true };
   if (s.status === 'gratuita') return { ok: true };
   return evalQuota(u, s.date);
 }
-
-/** Comprueba el cupo semanal del plan y, si no llega, si hay bono de sesiones. */
-function evalQuota(u, date) {
-  const p = planOf(u);
-  if (p && p.weekly == null) return { ok: true };
-  const used = weekUsed(u.id, mondayOf(date));
-  if (p && used < p.weekly) return { ok: true };
-  const bono = activeBono(u.id, 'entreno', date);
-  if (bono) return { ok: true, bono };
-  return { ok: false, reason: p ? `Ya has usado tus ${p.weekly} sesiones de esa semana` : 'Sin plan ni bono de sesiones', limit: true };
-}
-
-/** Horas libres para entreno personal (Premium): horas completas dentro del horario sin ninguna sesión programada. */
 function freePersonalHours(date) {
   if (!S.settings.openDays.includes(weekday(date))) return [];
-  ensureWeek(mondayOf(date));
   const day = S.sessions.filter(s => s.date === date);
   const out = [];
   for (let m = S.settings.openHour * 60; m + 60 <= S.settings.closeHour * 60; m += 60) {
@@ -184,103 +207,20 @@ function freePersonalHours(date) {
   }
   return out;
 }
-
-/** Monitores sin otra sesión a esa hora. */
-function freeMonitors(date, time, duration, exceptSessionId) {
-  return S.monitors.filter(mo => !S.sessions.some(s => s.id !== exceptSessionId && s.date === date && s.monitorId === mo.id &&
-    s.status !== 'cerrada' && overlaps(toMin(time), duration, toMin(s.time), s.duration)));
+function freeMonitors(date, time, duration) {
+  return S.monitors.filter(mo => !S.sessions.some(s => s.date === date && s.monitorId === mo.id && s.status !== 'cerrada' &&
+    overlaps(toMin(time), duration, toMin(s.time), s.duration)));
 }
-
-/** Huecos libres de un servicio (se asume una cabina por servicio). Pasos de 30 min. */
+const serviceBusy = (serviceId, date, time, duration) =>
+  S.busy.some(a => a.serviceId === serviceId && a.date === date && overlaps(toMin(time), duration, toMin(a.time), a.duration));
 function freeServiceSlots(svc, date) {
   if (!svc || !S.settings.openDays.includes(weekday(date))) return [];
   const out = [];
   for (let m = S.settings.openHour * 60; m + svc.duration <= S.settings.closeHour * 60; m += 30) {
-    if (isPast(date, fromMin(m))) continue;
-    if (serviceBusy(svc.id, date, fromMin(m), svc.duration)) continue;
+    if (isPast(date, fromMin(m)) || serviceBusy(svc.id, date, fromMin(m), svc.duration)) continue;
     out.push(fromMin(m));
   }
   return out;
-}
-function serviceBusy(serviceId, date, time, duration, exceptId) {
-  return S.appointments.some(a => a.id !== exceptId && a.serviceId === serviceId && a.date === date && a.status === 'confirmada' &&
-    overlaps(toMin(time), duration, toMin(a.time), a.duration));
-}
-
-/* =========================================================================
- * REGLAS: acciones (modifican el estado)
- * ========================================================================= */
-/** Genera las sesiones de una semana a partir del horario semanal (una sola vez por semana). */
-function ensureWeek(monday) {
-  if (S.generatedWeeks.includes(monday)) return;
-  for (const t of S.templates) S.sessions.push(sessionFromTemplate(t, addDays(monday, t.weekday - 1)));
-  S.generatedWeeks.push(monday);
-  syncFixed();
-  save();
-}
-function sessionFromTemplate(t, date) {
-  return { id: uid(), templateId: t.id, kind: 'grupo', date, time: t.time, duration: t.duration, title: t.title, monitorId: t.monitorId, capacity: t.capacity, status: 'normal' };
-}
-
-/** Coloca las reservas de las horas fijas en las sesiones futuras ya generadas. */
-function syncFixed() {
-  const now = new Date();
-  for (const u of S.users) {
-    if (!u.active || !u.fixedSlots?.length) continue;
-    for (const fs of u.fixedSlots) {
-      for (const s of S.sessions) {
-        if (s.kind !== 'grupo' || s.status === 'cerrada' || weekday(s.date) !== fs.weekday || s.time !== fs.time) continue;
-        if (startsAt(s.date, s.time) < now) continue;
-        if (S.bookings.some(b => b.sessionId === s.id && b.userId === u.id)) continue; // ya existe (aunque esté desbloqueada)
-        if (taken(s) >= s.capacity) continue;
-        S.bookings.push({ id: uid(), sessionId: s.id, userId: u.id, source: 'fijo', status: 'confirmada', createdAt: Date.now() });
-      }
-    }
-  }
-}
-
-/** Quita reservas fijas futuras que ya no corresponden a una hora fija del usuario. */
-function pruneFixed(u) {
-  const now = new Date();
-  S.bookings = S.bookings.filter(b => {
-    if (b.userId !== u.id || b.source !== 'fijo') return true;
-    const s = byId(S.sessions, b.sessionId);
-    if (!s || startsAt(s.date, s.time) < now) return true;
-    return u.active && u.fixedSlots.some(fs => fs.weekday === weekday(s.date) && fs.time === s.time);
-  });
-}
-
-function useBono(bono) { if (bono) bono.remaining -= 1; return bono?.id || null; }
-function refundBono(id) { const b = byId(S.userBonos, id); if (b) b.remaining = Math.min(b.total, b.remaining + 1); }
-
-function bookSession(u, s, ev) {
-  S.bookings.push({ id: uid(), sessionId: s.id, userId: u.id, source: 'manual', status: 'confirmada', userBonoId: useBono(ev.bono), createdAt: Date.now() });
-}
-
-/** Cancelar una reserva. Si es fija pasa a "liberada" (desbloqueada) para no volver a crearse. */
-function releaseBooking(b) {
-  if (b.userBonoId) { refundBono(b.userBonoId); b.userBonoId = null; }
-  b.status = b.source === 'fijo' ? 'liberada' : 'cancelada';
-  const s = byId(S.sessions, b.sessionId);
-  if (s?.kind === 'individual') { // el entreno personal desaparece al cancelarlo
-    S.sessions = S.sessions.filter(x => x.id !== s.id);
-    S.bookings = S.bookings.filter(x => x.sessionId !== s.id);
-  }
-}
-
-/** Cerrar una sesión: las reservas fijas se retiran (vuelven si se reabre), las manuales se anulan y se devuelve el bono. */
-function closeSession(s) {
-  for (const b of confirmedOf(s)) {
-    if (b.userBonoId) refundBono(b.userBonoId);
-    if (b.source === 'fijo') S.bookings = S.bookings.filter(x => x.id !== b.id);
-    else { b.status = 'anulada'; b.userBonoId = null; }
-  }
-}
-
-function deleteSessions(ids) {
-  for (const b of S.bookings) if (ids.includes(b.sessionId) && b.userBonoId && b.status === 'confirmada') refundBono(b.userBonoId);
-  S.sessions = S.sessions.filter(s => !ids.includes(s.id));
-  S.bookings = S.bookings.filter(b => !ids.includes(b.sessionId));
 }
 
 /* =========================================================================
@@ -290,9 +230,9 @@ function toast(msg, type = '') {
   const el = document.createElement('div');
   el.textContent = msg; if (type) el.className = type;
   const box = $('#toast'), d = $('#modal');
-  (d.open ? d : document.body).append(box); // con el modal abierto, el aviso debe ir por encima del fondo oscuro
+  (d.open ? d : document.body).append(box);
   box.append(el);
-  setTimeout(() => el.remove(), 3500);
+  setTimeout(() => el.remove(), 4500);
 }
 function logoHTML(big = false) {
   return `<img src="assets/logo.png" alt="${esc(S.settings.centerName)}" onerror="this.hidden=true;this.nextElementSibling.hidden=false"><span class="logo-fallback" hidden>NF</span>${big ? '' : `<span>${esc(S.settings.centerName)}</span>`}`;
@@ -319,11 +259,10 @@ function modalHead(title) { return `<div class="modal-head"><h2>${esc(title)}</h
 function openModal(html) { const d = $('#modal'); $('.modal-body', d).innerHTML = html; if (!d.open) d.showModal(); }
 function closeModal() { const d = $('#modal'); if (d.open) d.close(); }
 function weekNav() {
-  const end = addDays(ui.week, 6);
   const f = s => fromISO(s).toLocaleDateString('es-ES', { day: 'numeric', month: 'short' });
   return `<div class="weeknav">
     <button class="btn ghost sm" data-act="week" data-d="-7" aria-label="Semana anterior">‹</button>
-    <b>${f(ui.week)} – ${f(end)}</b>
+    <b>${f(ui.week)} – ${f(addDays(ui.week, 6))}</b>
     <button class="btn ghost sm" data-act="week" data-d="7" aria-label="Semana siguiente">›</button>
     <button class="btn ghost sm" data-act="week-today">Hoy</button></div>`;
 }
@@ -337,12 +276,47 @@ function readImage(file, max = 600) {
         const c = document.createElement('canvas');
         c.width = Math.round(img.width * k); c.height = Math.round(img.height * k);
         c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
-        resolve(c.toDataURL('image/jpeg', 0.82));
+        resolve(c.toDataURL('image/jpeg', 0.8));
       };
       img.onerror = reject; img.src = fr.result;
     };
     fr.onerror = reject; fr.readAsDataURL(file);
   });
+}
+const payable = () => !!S.settings.onlinePayments;
+
+/* =========================================================================
+ * PANTALLAS DE ACCESO
+ * ========================================================================= */
+function renderAuth() {
+  const box = (title, body) => `<div class="login"><div class="logo-big">${logoHTML(true)}<h1 style="margin-top:.75rem">${esc(S.settings.centerName)}</h1></div>
+    <div class="card"><h2>${title}</h2>${body}</div></div>`;
+  let html;
+  if (!ui.hasAdmin) {
+    html = box('Puesta en marcha', `<p class="small muted">Todavía no hay cuenta de administración. Crea la tuya: será la única que pueda dar de alta a los clientes.</p>
+      <form data-form="bootstrap">
+        ${field('Tu nombre', '<input name="name" required autocomplete="name">')}
+        ${field('Email', '<input name="email" type="email" required autocomplete="email">')}
+        ${field('Contraseña (mínimo 8 caracteres)', '<input name="password" type="password" minlength="8" required autocomplete="new-password">')}
+        ${field('Repite la contraseña', '<input name="password2" type="password" minlength="8" required autocomplete="new-password">')}
+        <div class="actions"><button class="btn">Crear cuenta de administración</button></div></form>`);
+  } else if (ui.auth === 'forgot') {
+    html = box('Recuperar contraseña', `<p class="small muted">Te enviaremos un email con un enlace para poner una contraseña nueva. Si no te llega, pide a recepción que te la cambien.</p>
+      <form data-form="forgot">${field('Email', '<input name="email" type="email" required autocomplete="email">')}
+      <div class="actions"><button type="button" class="btn ghost" data-act="auth-view" data-v="login">Volver</button><button class="btn">Enviar enlace</button></div></form>`);
+  } else {
+    html = box('Entrar', `<form data-form="login">
+        ${field('Email', '<input name="email" type="email" required autocomplete="email">')}
+        ${field('Contraseña', '<input name="password" type="password" required autocomplete="current-password">')}
+        <div class="actions" style="justify-content:space-between"><button type="button" class="linkbtn small" data-act="auth-view" data-v="forgot">He olvidado mi contraseña</button><button class="btn">Entrar</button></div>
+      </form><p class="small muted" style="margin-top:1rem">¿No tienes cuenta? Las da de alta el centro.</p>`);
+  }
+  $('#app').innerHTML = html;
+}
+
+function renderNoAccess() {
+  $('#app').innerHTML = `<div class="login"><div class="logo-big">${logoHTML(true)}</div><div class="card"><h2>Cuenta no activa</h2>
+    <p>Tu cuenta no está dada de alta o está desactivada. Habla con el centro.</p><div class="actions"><button class="btn" data-act="logout">Salir</button></div></div></div>`;
 }
 
 /* =========================================================================
@@ -358,47 +332,41 @@ function navClient() {
 }
 
 function render() {
+  if (!authUser) return renderAuth();
+  if (ui.noAccess) return renderNoAccess();
+  if (!ui.ready) { $('#app').innerHTML = '<p class="muted" style="text-align:center;margin-top:30vh">Cargando…</p>'; return; }
   const u = me();
-  if (!u) { $('#app').innerHTML = viewLogin(); return; }
   const nav = u.role === 'admin' ? NAV_ADMIN : navClient();
   const hidden = u.role === 'admin' ? ['admin-template'] : [];
   if (!nav.some(([id]) => id === ui.view) && !hidden.includes(ui.view)) ui.view = nav[0][0];
-  const body = VIEWS[ui.view]();
+  const n = unread();
   $('#app').innerHTML = `
     <header class="top">
       <div class="top-inner">
         <div class="brand">${logoHTML()}</div>
-        <div class="who"><span>${esc(u.name)}</span><button class="btn ghost sm" data-act="logout">Salir</button></div>
+        <div class="who">
+          <button class="bell" data-act="notifs" aria-label="Avisos${n ? `: ${n} sin leer` : ''}">🔔${n ? `<b>${n}</b>` : ''}</button>
+          <button class="linkbtn" data-act="account" style="color:var(--ink);text-decoration:none"><span>${esc(u.name)}</span></button>
+          <button class="btn ghost sm" data-act="logout">Salir</button>
+        </div>
       </div>
       <nav class="tabs">${nav.map(([id, l]) => `<button class="tab" data-act="nav" data-view="${id}" ${id === ui.view || (id === 'admin-schedule' && ui.view === 'admin-template') ? 'aria-current="page"' : ''}>${esc(l)}</button>`).join('')}</nav>
     </header>
-    <main>${body}</main>`;
-}
-
-function viewLogin() {
-  const admins = S.users.filter(u => u.role === 'admin');
-  const cl = clients().filter(u => u.active);
-  const pick = u => `<button class="card userpick" data-act="login" data-id="${u.id}">
-      <span class="av av-md">${esc(initials(u.name))}</span>
-      <span><b>${esc(u.name)}</b><br><span class="small muted">${u.role === 'admin' ? 'Administración' : `${esc(planOf(u)?.name || 'Sin plan')} · ${esc(weeklyLabel(planOf(u)))}`}</span></span></button>`;
-  return `<div class="login">
-    <div class="logo-big">${logoHTML(true)}<h1 style="margin-top:.75rem">${esc(S.settings.centerName)}</h1></div>
-    <div class="notice"><b>Modo demostración.</b> No hay contraseñas: eliges con qué usuario entrar. Los datos se guardan solo en este navegador.</div>
-    <h3>Administración</h3>${admins.map(pick).join('')}
-    <h3 style="margin-top:1.25rem">Clientes</h3>${cl.map(pick).join('') || '<p class="muted">No hay clientes activos.</p>'}
-  </div>`;
+    <main>${VIEWS[ui.view]()}</main>`;
 }
 
 const VIEWS = {
   /* ---------------- CLIENTE ---------------- */
   home() {
     const u = me(); const p = planOf(u);
-    ensureWeek(mondayOf(todayISO()));
     const used = weekUsed(u.id, mondayOf(todayISO()));
     const upcoming = myUpcoming(u).slice(0, 4);
     const bonos = S.userBonos.filter(b => b.userId === u.id && b.remaining > 0 && (!b.expiresAt || b.expiresAt >= todayISO()));
     const pct = p?.weekly ? Math.min(100, used / p.weekly * 100) : 0;
+    const notes = S.notifications.filter(x => !x.readAt).slice(0, 3);
     return `<h1>Hola, ${esc(u.name.split(' ')[0])}</h1>
+    ${notes.length ? `<div class="card" style="margin-bottom:1rem;border-color:var(--brand)"><div class="row spread"><h3 style="margin:0">Avisos nuevos</h3><button class="linkbtn small" data-act="notifs">Ver todos</button></div>
+      <ul class="list">${notes.map(x => `<li><span class="grow"><b>${esc(x.title)}</b><br><span class="small">${esc(x.body)}</span></span></li>`).join('')}</ul></div>` : ''}
     <div class="grid">
       <div class="card">
         <div class="row spread"><h3 style="margin:0">Tu plan</h3>${planChip(p)}</div>
@@ -418,12 +386,11 @@ const VIEWS = {
 
   book() {
     const u = me(); const p = planOf(u);
-    ensureWeek(ui.week);
     const used = weekUsed(u.id, ui.week);
     const today = todayISO();
     let html = `<h1>Reservar sesión</h1>${weekNav()}
       <p class="muted small">${p ? `Plan ${esc(p.name)}: ${p.weekly == null ? 'sin límite semanal' : `${used} de ${p.weekly} sesiones usadas esta semana`}.` : 'No tienes plan: necesitas un bono de sesiones.'}
-      Las sesiones <span class="badge free">Gratuita</span> no gastan sesiones.</p><div class="week">`;
+      Las sesiones <span class="badge free">Gratuita</span> no gastan sesiones. Si una clase está completa, apúntate a la lista de espera: si se libera plaza, te apuntamos y te avisamos.</p><div class="week">`;
     for (let i = 0; i < 7; i++) {
       const date = addDays(ui.week, i);
       const list = S.sessions.filter(s => s.date === date && s.kind === 'grupo').sort((a, b) => a.time.localeCompare(b.time));
@@ -435,15 +402,18 @@ const VIEWS = {
   mine() {
     const u = me();
     const items = myUpcoming(u, true);
+    const waits = S.waitlist.filter(w => w.userId === u.id).map(w => byId(S.sessions, w.sessionId)).filter(s => s && !isPast(s.date, s.time));
     const now = new Date();
     const past = S.bookings.filter(b => b.userId === u.id && b.status === 'confirmada')
-      .map(b => ({ b, s: byId(S.sessions, b.sessionId) })).filter(x => x.s && startsAt(x.s.date, x.s.time) < now)
-      .sort((a, b) => (b.s.date + b.s.time).localeCompare(a.s.date + a.s.time)).slice(0, 10);
+      .map(b => byId(S.sessions, b.sessionId)).filter(s => s && startsAt(s.date, s.time) < now)
+      .sort((a, b) => (b.date + b.time).localeCompare(a.date + a.time)).slice(0, 10);
     return `<h1>Mis reservas</h1>
       <p class="muted small">Tus <b>horas fijas</b> se reservan solas cada semana. Si un día no puedes venir, <b>desbloquéala</b>: la plaza queda libre para otra persona y recuperas esa sesión para usarla otro día de la misma semana.
       ${num(S.settings.cancelHours) ? `Se puede cancelar o desbloquear hasta ${num(S.settings.cancelHours)} h antes.` : ''}</p>
       <div class="card">${items.length ? `<ul class="list">${items.map(x => `<li><span class="grow"><b>${esc(x.title)}</b> ${x.badge}<br><span class="small muted">${fmtLong(x.date)} · ${x.time}${x.extra ? ' · ' + x.extra : ''}</span></span>${x.actions}</li>`).join('')}</ul>` : '<p class="muted">No tienes reservas próximas.</p>'}</div>
-      ${past.length ? `<div class="section"><h2>Historial reciente</h2><div class="card"><ul class="list">${past.map(({ s }) => `<li><span class="grow">${esc(s.title)}<br><span class="small muted">${fmtDate(s.date)} · ${s.time}</span></span></li>`).join('')}</ul></div></div>` : ''}`;
+      ${waits.length ? `<div class="section"><h2>En lista de espera</h2><div class="card"><ul class="list">${waits.map(s => `<li><span class="grow"><b>${esc(s.title)}</b><br><span class="small muted">${fmtLong(s.date)} · ${s.time}</span></span>
+        <button class="btn ghost sm" data-act="leave-wait" data-id="${s.id}">Salir de la lista</button></li>`).join('')}</ul></div></div>` : ''}
+      ${past.length ? `<div class="section"><h2>Historial reciente</h2><div class="card"><ul class="list">${past.map(s => `<li><span class="grow">${esc(s.title)}<br><span class="small muted">${fmtDate(s.date)} · ${s.time}</span></span></li>`).join('')}</ul></div></div>` : ''}`;
   },
 
   services() {
@@ -459,7 +429,7 @@ const VIEWS = {
         <b>${esc(s.name)}</b><div class="price">${money(s.price)}</div><span class="small muted">${s.duration} min por sesión</span></button>`).join('')}</div>
       <div class="card">
         <div class="fields">${field('Día', `<input type="date" data-change="svc-date" min="${todayISO()}" value="${ui.svcDate}">`)}</div>
-        ${bono ? `<p class="small"><span class="badge ok">Bono</span> Tienes ${bono.remaining} ${esc(svc.name.toLowerCase())}(s) en "${esc(bono.name)}".</p>` : ''}
+        ${bono ? `<p class="small"><span class="badge ok">Bono</span> Tienes ${bono.remaining} uso(s) en "${esc(bono.name)}".</p>` : ''}
         <h3>Horas libres · ${fmtLong(ui.svcDate)}</h3>
         ${slots.length ? `<div class="slots">${slots.map(t => `<button class="btn ghost sm" data-act="svc-slot" data-time="${t}">${t}</button>`).join('')}</div>` : '<p class="muted">No quedan huecos este día (o el centro está cerrado).</p>'}
       </div>`;
@@ -483,11 +453,12 @@ const VIEWS = {
 
   bonos() {
     const u = me();
-    const mine = S.userBonos.filter(b => b.userId === u.id).sort((a, b) => b.purchasedAt.localeCompare(a.purchasedAt));
+    const mine = S.userBonos.filter(b => b.userId === u.id);
     return `<h1>Mis bonos</h1>
-      ${mine.length ? `<div class="grid">${mine.map(b => bonoCard(b)).join('')}</div>` : '<p class="muted">No tienes bonos.</p>'}
-      <div class="section"><h2>Bonos disponibles</h2><p class="muted small">Pídelos en recepción.</p>
-      <div class="grid">${S.bonoTypes.map(t => `<div class="card"><b>${esc(t.name)}</b><div class="price">${money(t.price)}</div><span class="small muted">${t.uses} × ${esc(scopeLabel(t.scope))}${t.validityDays ? ` · válido ${t.validityDays} días` : ''}</span></div>`).join('')}</div></div>`;
+      ${mine.length ? `<div class="grid">${mine.map(b => bonoCard(b, true)).join('')}</div>` : '<p class="muted">No tienes bonos.</p>'}
+      <div class="section"><h2>Bonos disponibles</h2><p class="muted small">${payable() ? 'Puedes comprarlos aquí con tarjeta o en recepción.' : 'Pídelos en recepción.'}</p>
+      <div class="grid">${S.bonoTypes.map(t => `<div class="card"><b>${esc(t.name)}</b><div class="price">${money(t.price)}</div><span class="small muted">${t.uses} × ${esc(scopeLabel(t.scope))}${t.validityDays ? ` · válido ${t.validityDays} días` : ''}</span>
+        ${payable() && t.price > 0 ? `<div class="row" style="margin-top:.6rem"><button class="btn sm" data-act="pay" data-kind="bono" data-id="${t.id}">Comprar online</button></div>` : ''}</div>`).join('') || '<p class="muted">El centro todavía no ha creado bonos.</p>'}</div></div>`;
   },
 
   news() { return `<h1>Mural de noticias</h1>${newsList()}`; },
@@ -495,44 +466,44 @@ const VIEWS = {
   /* ---------------- ADMINISTRACIÓN ---------------- */
   'admin-home'() {
     const today = todayISO();
-    ensureWeek(mondayOf(today));
     const sessions = S.sessions.filter(s => s.date === today).sort((a, b) => a.time.localeCompare(b.time));
     const appts = S.appointments.filter(a => a.date === today && a.status === 'confirmada').sort((a, b) => a.time.localeCompare(b.time));
     const pending = S.appointments.filter(a => a.status === 'confirmada' && !a.paid && !a.userBonoId);
     const pendingBonos = S.userBonos.filter(b => !b.paid);
-    const debt = pending.reduce((t, a) => t + a.price, 0) + pendingBonos.reduce((t, b) => t + b.price, 0);
+    const debt = pending.reduce((t, a) => t + num(a.price), 0) + pendingBonos.reduce((t, b) => t + num(b.price), 0);
+    const setup = !S.templates.length || !S.monitors.length || !clients().length;
     return `<h1>${esc(fmtLong(today))}</h1>
+      ${setup ? `<div class="notice"><b>Primeros pasos:</b> ${!S.monitors.length ? '1) añade los <button class="linkbtn" data-act="nav" data-view="admin-monitors">monitores</button> con su foto; ' : ''}${!S.templates.length ? '2) crea el <button class="linkbtn" data-act="nav" data-view="admin-template">horario semanal</button>; ' : ''}${!clients().length ? '3) da de alta a los <button class="linkbtn" data-act="nav" data-view="admin-users">clientes</button> con su plan y sus horas fijas.' : ''}</div>` : ''}
       <div class="stats">
         <div class="stat"><b>${clients().filter(u => u.active).length}</b><span>Clientes activos</span></div>
         <div class="stat"><b>${sessions.filter(s => s.status !== 'cerrada').length}</b><span>Sesiones hoy</span></div>
-        <div class="stat"><b>${sessions.reduce((t, s) => t + taken(s), 0)}</b><span>Reservas hoy</span></div>
+        <div class="stat"><b>${sessions.reduce((t, s) => t + s.taken, 0)}</b><span>Reservas hoy</span></div>
         <div class="stat"><b>${money(debt)}</b><span>Pendiente de cobro</span></div>
       </div>
       <div class="grid">
-        <div class="card"><h3>Sesiones de hoy</h3>${sessions.length ? `<ul class="list">${sessions.map(s => `<li class="clickable" data-act="edit-session" data-id="${s.id}" style="cursor:pointer">
+        <div class="card"><h3>Sesiones de hoy</h3>${sessions.length ? `<ul class="list">${sessions.map(s => `<li data-act="edit-session" data-id="${s.id}" style="cursor:pointer">
           <b style="width:3.2rem">${s.time}</b><span class="grow">${esc(s.title)} ${statusBadge(s)}<br><span class="small muted">${confirmedOf(s).map(b => esc(userName(b.userId))).join(', ') || 'Sin reservas'}</span></span>
-          <span class="small muted">${taken(s)}/${s.capacity}</span></li>`).join('')}</ul>` : '<p class="muted">No hay sesiones hoy.</p>'}</div>
+          <span class="small muted">${s.taken}/${s.capacity}${s.waiting ? ` · ${s.waiting} en espera` : ''}</span></li>`).join('')}</ul>` : '<p class="muted">No hay sesiones hoy.</p>'}</div>
         <div class="card"><h3>Citas de hoy</h3>${appts.length ? `<ul class="list">${appts.map(a => `<li><b style="width:3.2rem">${a.time}</b><span class="grow">${esc(a.serviceName)}<br><span class="small muted">${esc(userName(a.userId))}</span></span>${payBadge(a)}</li>`).join('')}</ul>` : '<p class="muted">No hay citas hoy.</p>'}</div>
       </div>`;
   },
 
   'admin-schedule'() {
-    ensureWeek(ui.week);
     const today = todayISO();
     let html = `<div class="section-head"><h1 style="margin:0">Horario</h1>
       <div class="row"><button class="btn ghost sm" data-act="nav" data-view="admin-template">Horario semanal fijo</button><button class="btn sm" data-act="new-session">Nueva sesión puntual</button></div></div>
-      ${weekNav()}<p class="muted small">Pulsa una sesión para cambiar monitor, plazas, marcarla como <span class="badge free">Gratuita</span> o <span class="badge">Cerrada</span>, o gestionar asistentes.</p><div class="week">`;
+      ${weekNav()}<p class="muted small">Pulsa una sesión para cambiar monitor, plazas, marcarla como <span class="badge free">Gratuita</span> o <span class="badge">Cerrada</span>, o gestionar asistentes. Los clientes afectados reciben un aviso.</p><div class="week">`;
     for (let i = 0; i < 7; i++) {
       const date = addDays(ui.week, i);
       const list = S.sessions.filter(s => s.date === date).sort((a, b) => a.time.localeCompare(b.time));
       html += `<section class="day ${date === today ? 'today' : ''}"><h3>${fmtDate(date)}</h3>${list.map(s => {
-        const mon = monitorOf(s.monitorId); const n = taken(s);
-        const who = s.kind === 'individual' ? confirmedOf(s).map(b => esc(userName(b.userId))).join(', ') : `${n}/${s.capacity} plazas`;
+        const mon = monitorOf(s.monitorId);
+        const who = s.kind === 'individual' ? confirmedOf(s).map(b => esc(userName(b.userId))).join(', ') : `${s.taken}/${s.capacity} plazas${s.waiting ? ` · ${s.waiting} en espera` : ''}`;
         return `<article class="session clickable st-${s.status} k-${s.kind}" data-act="edit-session" data-id="${s.id}">
           <div class="s-time">${s.time}<small>${s.duration}'</small></div>
           <div><div class="s-title">${esc(s.title)} ${statusBadge(s)}</div>
           <div class="s-mon">${avatar(mon, 'sm')} ${esc(mon?.name || 'Sin monitor')}</div>
-          <div class="s-occ">${who}</div>${s.kind === 'grupo' ? `<div class="bar"><i style="width:${Math.min(100, n / s.capacity * 100)}%"></i></div>` : ''}</div></article>`;
+          <div class="s-occ">${who}</div>${s.kind === 'grupo' ? `<div class="bar"><i style="width:${Math.min(100, s.taken / s.capacity * 100)}%"></i></div>` : ''}</div></article>`;
       }).join('') || '<div class="empty">Sin sesiones</div>'}</section>`;
     }
     return html + '</div>';
@@ -542,13 +513,13 @@ const VIEWS = {
     const rows = [...S.templates].sort((a, b) => a.weekday - b.weekday || a.time.localeCompare(b.time));
     return `<div class="section-head"><h1 style="margin:0">Horario semanal fijo</h1>
       <div class="row"><button class="btn ghost sm" data-act="nav" data-view="admin-schedule">← Volver al horario</button><button class="btn sm" data-act="edit-template">Añadir clase</button></div></div>
-      <p class="muted small">Estas clases se repiten todas las semanas. Los cambios se aplican a las sesiones futuras; las que ya editaste a mano también se actualizan.</p>
+      <p class="muted small">Estas clases se repiten todas las semanas. Los cambios se aplican a las sesiones futuras.</p>
       <div class="table-wrap"><table><thead><tr><th>Día</th><th>Hora</th><th>Clase</th><th>Monitor</th><th>Plazas</th><th>Fijos</th><th></th></tr></thead><tbody>
       ${rows.map(t => {
         const fixed = S.users.filter(u => u.active && u.fixedSlots.some(f => f.weekday === t.weekday && f.time === t.time)).length;
         return `<tr><td>${DAYS[t.weekday - 1]}</td><td>${t.time}</td><td>${esc(t.title)}</td><td>${esc(monitorOf(t.monitorId)?.name || '—')}</td><td class="num">${t.capacity}</td><td class="num">${fixed}</td>
         <td><button class="btn ghost sm" data-act="edit-template" data-id="${t.id}">Editar</button></td></tr>`;
-      }).join('') || '<tr><td colspan="7" class="muted">No hay clases.</td></tr>'}</tbody></table></div>`;
+      }).join('') || '<tr><td colspan="7" class="muted">Todavía no hay clases. Pulsa «Añadir clase».</td></tr>'}</tbody></table></div>`;
   },
 
   'admin-users'() {
@@ -584,7 +555,7 @@ const VIEWS = {
     if (f === 'pendientes') list = list.filter(a => !a.paid && !a.userBonoId).sort((a, b) => (a.date + a.time).localeCompare(b.date + b.time));
     const tab = (id, l) => `<button class="btn sm ${f === id ? '' : 'ghost'}" data-act="appt-filter" data-f="${id}">${l}</button>`;
     return `<div class="section-head"><h1 style="margin:0">Citas</h1><button class="btn sm" data-act="admin-new-appt">Nueva cita</button></div>
-      <div class="row" style="margin-bottom:1rem">${tab('proximas', 'Próximas')}${tab('pendientes', 'Pendientes de cobro')}${tab('pasadas', 'Pasadas')}</div>
+      <div class="row" style="margin-bottom:1rem">${tab('proximas', 'Próximas')}${tab('pendientes', 'Pendientes de cobro')}${tab('pasadas', 'Pasadas (60 días)')}</div>
       <div class="table-wrap"><table><thead><tr><th>Fecha</th><th>Hora</th><th>Servicio</th><th>Cliente</th><th>Importe</th><th>Pago</th><th></th></tr></thead><tbody>
       ${list.map(a => `<tr><td>${fmtDate(a.date)}</td><td>${a.time}</td><td>${esc(a.serviceName)}</td><td>${esc(userName(a.userId))}</td>
         <td class="num">${a.userBonoId ? '—' : money(a.price)}</td><td>${payBadge(a)}</td>
@@ -594,17 +565,16 @@ const VIEWS = {
   },
 
   'admin-bonos'() {
-    const sold = [...S.userBonos].sort((a, b) => b.purchasedAt.localeCompare(a.purchasedAt));
     return `<div class="section-head"><h1 style="margin:0">Bonos</h1><button class="btn sm" data-act="edit-bonotype">Nuevo tipo de bono</button></div>
-      <p class="muted small">Un bono es un paquete de usos que se vende a un cliente: de quiromasaje, de presoterapia o de sesiones de entreno extra (se gastan cuando el cliente supera su cupo semanal o no tiene plan). Para vender uno, entra en el usuario.</p>
+      <p class="muted small">Un bono es un paquete de usos: de quiromasaje, de presoterapia o de sesiones de entreno extra (se gastan cuando el cliente supera su cupo semanal o no tiene plan). Para venderlo, entra en el usuario${payable() ? '; los clientes también pueden comprarlo online' : ''}.</p>
       <div class="table-wrap"><table><thead><tr><th>Bono</th><th>Para</th><th>Usos</th><th>Precio</th><th>Validez</th><th></th></tr></thead><tbody>
       ${S.bonoTypes.map(t => `<tr><td><b>${esc(t.name)}</b></td><td>${esc(scopeLabel(t.scope))}</td><td class="num">${t.uses}</td><td class="num">${money(t.price)}</td>
         <td>${t.validityDays ? `${t.validityDays} días` : 'Sin caducidad'}</td><td><button class="btn ghost sm" data-act="edit-bonotype" data-id="${t.id}">Editar</button></td></tr>`).join('') || '<tr><td colspan="6" class="muted">No hay tipos de bono.</td></tr>'}
       </tbody></table></div>
       <div class="section"><h2>Bonos vendidos</h2>
       <div class="table-wrap"><table><thead><tr><th>Cliente</th><th>Bono</th><th>Quedan</th><th>Caduca</th><th>Pago</th><th></th></tr></thead><tbody>
-      ${sold.map(b => `<tr><td>${esc(userName(b.userId))}</td><td>${esc(b.name)}</td><td class="num">${b.remaining}/${b.total}</td>
-        <td>${b.expiresAt ? (b.expiresAt < todayISO() ? `<span class="badge bad">Caducado</span>` : fmtDate(b.expiresAt)) : '—'}</td>
+      ${S.userBonos.map(b => `<tr><td>${esc(userName(b.userId))}</td><td>${esc(b.name)}</td><td class="num">${b.remaining}/${b.total}</td>
+        <td>${b.expiresAt ? (b.expiresAt < todayISO() ? '<span class="badge bad">Caducado</span>' : fmtDate(b.expiresAt)) : '—'}</td>
         <td>${b.paid ? '<span class="badge ok">Pagado</span>' : `<span class="badge warn">Pendiente ${money(b.price)}</span>`}</td>
         <td>${b.paid ? '' : `<button class="btn sm" data-act="bono-paid" data-id="${b.id}">Cobrado</button>`}</td></tr>`).join('') || '<tr><td colspan="6" class="muted">Todavía no se ha vendido ningún bono.</td></tr>'}
       </tbody></table></div></div>`;
@@ -625,6 +595,8 @@ const VIEWS = {
           ${field('Antelación mínima para cancelar (h)', `<input name="cancelHours" type="number" min="0" max="72" required value="${st.cancelHours}">`)}
         </div>
         <label>Días de apertura</label><div class="row">${DAYS.map((d, i) => `<label class="check"><input type="checkbox" name="openDays" value="${i + 1}" ${st.openDays.includes(i + 1) ? 'checked' : ''}>${d}</label>`).join('')}</div>
+        <label class="check" style="margin-top:1rem"><input type="checkbox" name="onlinePayments" ${st.onlinePayments ? 'checked' : ''}> Activar pago online con tarjeta (Stripe)</label>
+        <p class="small muted">Actívalo solo cuando Stripe esté configurado (ver README). Si no, los clientes verán un error al pagar.</p>
         <div class="actions"><button class="btn">Guardar ajustes</button></div>
       </form>
       <div class="section"><div class="section-head"><h2>Planes</h2><button class="btn sm" data-act="edit-plan">Nuevo plan</button></div>
@@ -635,39 +607,36 @@ const VIEWS = {
       <div class="section"><div class="section-head"><h2>Servicios</h2><button class="btn sm" data-act="edit-service">Nuevo servicio</button></div>
       <div class="table-wrap"><table><thead><tr><th>Servicio</th><th>Precio</th><th>Duración</th><th></th></tr></thead><tbody>
       ${S.services.map(s => `<tr><td>${esc(s.name)}</td><td class="num">${money(s.price)}</td><td>${s.duration} min</td><td><button class="btn ghost sm" data-act="edit-service" data-id="${s.id}">Editar</button></td></tr>`).join('')}
-      </tbody></table></div></div>
-      <div class="section"><h2>Copia de seguridad</h2>
-        <p class="muted small">Los datos están guardados solo en este navegador. Descarga una copia con frecuencia.</p>
-        <div class="row"><button class="btn ghost" data-act="export">Descargar copia</button>
-        <label class="btn ghost" style="margin:0">Restaurar copia<input type="file" accept="application/json" data-change="import" hidden></label>
-        <button class="btn danger" data-act="reset">Volver a los datos de ejemplo</button></div></div>`;
+      </tbody></table></div></div>`;
   },
 };
 
-/* ---------- piezas reutilizadas por las vistas ---------- */
+/* ---------- piezas reutilizadas ---------- */
 function sessionCardClient(s, u) {
   const mon = monitorOf(s.monitorId);
-  const n = taken(s);
   const mine = S.bookings.find(b => b.sessionId === s.id && b.userId === u.id && (b.status === 'confirmada' || b.status === 'liberada'));
+  const waiting = S.waitlist.some(w => w.sessionId === s.id && w.userId === u.id);
   let act = '';
   if (mine?.status === 'confirmada') {
     act = `<span class="badge ok">${mine.source === 'fijo' ? 'Tu hora fija' : 'Reservada'}</span>${mine.userBonoId ? '<span class="badge">con bono</span>' : ''}`;
-    if (canModify(s.date, s.time)) act += `<button class="btn ghost sm" data-act="release" data-id="${mine.id}">${mine.source === 'fijo' ? 'Desbloquear' : 'Cancelar'}</button>`;
+    if (canModify(s.date, s.time)) act += `<button class="btn ghost sm" data-act="release" data-id="${mine.id}" data-fixed="${mine.source === 'fijo' ? 1 : ''}">${mine.source === 'fijo' ? 'Desbloquear' : 'Cancelar'}</button>`;
+  } else if (waiting) {
+    act = `<span class="badge warn">En lista de espera</span><button class="btn ghost sm" data-act="leave-wait" data-id="${s.id}">Salir</button>`;
   } else {
     const ev = evalBooking(u, s);
     if (mine?.status === 'liberada') act = '<span class="badge warn">Desbloqueada</span>';
-    if (ev.ok) act += `<button class="btn sm" data-act="${mine ? 'reblock' : 'book'}" data-id="${mine ? mine.id : s.id}">${mine ? 'Volver a bloquear' : 'Reservar'}</button>${ev.bono ? '<span class="small muted">gasta 1 del bono</span>' : ''}`;
+    if (ev.ok) act += `<button class="btn sm" data-act="book" data-id="${s.id}">${mine ? 'Volver a bloquear' : 'Reservar'}</button>${ev.bono ? '<span class="small muted">gasta 1 del bono</span>' : ''}`;
+    else if (ev.full) act += `<button class="btn ghost sm" data-act="join-wait" data-id="${s.id}">Lista de espera</button>${s.waiting ? `<span class="small muted">${s.waiting} esperando</span>` : ''}`;
     else if (s.status !== 'cerrada') act += `<span class="small muted">${esc(ev.reason)}</span>`;
   }
   return `<article class="session st-${s.status}">
     <div class="s-time">${s.time}<small>${s.duration}'</small></div>
     <div><div class="s-title">${esc(s.title)} ${statusBadge(s)}</div>
       <div class="s-mon">${avatar(mon, 'sm')} ${esc(mon?.name || 'Monitor por confirmar')}</div>
-      ${s.status === 'cerrada' ? '' : `<div class="s-occ">${Math.max(0, s.capacity - n)} plazas libres de ${s.capacity}</div>`}</div>
+      ${s.status === 'cerrada' ? '' : `<div class="s-occ">${Math.max(0, s.capacity - s.taken)} plazas libres de ${s.capacity}</div>`}</div>
     <div class="s-act">${act}</div></article>`;
 }
 
-/** Próximas reservas y citas del usuario, normalizadas para listarlas. */
 function myUpcoming(u, withActions = false) {
   const now = new Date();
   const out = [];
@@ -681,14 +650,16 @@ function myUpcoming(u, withActions = false) {
     if (s.status === 'gratuita') badge += ' <span class="badge free">Gratuita</span>';
     let actions = '';
     if (withActions && canModify(s.date, s.time)) {
-      if (b.status === 'confirmada') actions = `<button class="btn ghost sm" data-act="release" data-id="${b.id}">${b.source === 'fijo' ? 'Desbloquear' : 'Cancelar'}</button>`;
-      else if (evalBooking(u, s).ok) actions = `<button class="btn sm" data-act="reblock" data-id="${b.id}">Volver a bloquear</button>`;
+      if (b.status === 'confirmada') actions = `<button class="btn ghost sm" data-act="release" data-id="${b.id}" data-fixed="${b.source === 'fijo' ? 1 : ''}">${b.source === 'fijo' ? 'Desbloquear' : 'Cancelar'}</button>`;
+      else if (evalBooking(u, s).ok) actions = `<button class="btn sm" data-act="book" data-id="${s.id}">Volver a bloquear</button>`;
     }
     out.push({ date: s.date, time: s.time, title: s.title, badge, actions, extra: mon ? `con ${esc(mon.name)}` : '' });
   }
   for (const a of S.appointments) {
     if (a.userId !== u.id || a.status !== 'confirmada' || startsAt(a.date, a.time) < now) continue;
-    const actions = withActions && canModify(a.date, a.time) ? `<button class="btn ghost sm" data-act="appt-cancel" data-id="${a.id}">Cancelar</button>` : '';
+    let actions = '';
+    if (withActions && payable() && !a.paid && !a.userBonoId) actions += `<button class="btn sm" data-act="pay" data-kind="appointment" data-id="${a.id}">Pagar ${money(a.price)}</button>`;
+    if (withActions && canModify(a.date, a.time) && (!a.paid || a.userBonoId)) actions += `<button class="btn ghost sm" data-act="appt-cancel" data-id="${a.id}">Cancelar</button>`;
     out.push({ date: a.date, time: a.time, title: a.serviceName, badge: payBadge(a), actions, extra: `${a.duration} min` });
   }
   return out.sort((a, b) => (a.date + a.time).localeCompare(b.date + b.time));
@@ -699,12 +670,13 @@ function payBadge(a) {
   return a.paid ? '<span class="badge ok">Pagado</span>' : `<span class="badge warn">Pendiente ${money(a.price)}</span>`;
 }
 
-function bonoCard(b) {
+function bonoCard(b, own = false) {
   const expired = b.expiresAt && b.expiresAt < todayISO();
   return `<div class="card"><div class="row spread"><b>${esc(b.name)}</b>${expired ? '<span class="badge bad">Caducado</span>' : b.remaining ? '<span class="badge ok">Activo</span>' : '<span class="badge">Agotado</span>'}</div>
     <div class="price">${b.remaining} <span class="small muted">de ${b.total}</span></div>
     <span class="small muted">${esc(scopeLabel(b.scope))}${b.expiresAt ? ` · caduca ${fmtDate(b.expiresAt)}` : ''}</span>
-    <div class="bar"><i style="width:${b.total ? b.remaining / b.total * 100 : 0}%"></i></div></div>`;
+    <div class="bar"><i style="width:${b.total ? b.remaining / b.total * 100 : 0}%"></i></div>
+    ${!b.paid ? `<div class="row" style="margin-top:.6rem"><span class="badge warn">Pendiente de pago ${money(b.price)}</span>${own && payable() ? `<button class="btn sm" data-act="pay" data-kind="user_bono" data-id="${b.id}">Pagar</button>` : ''}</div>` : ''}</div>`;
 }
 
 function newsList(limit, admin = false) {
@@ -718,19 +690,19 @@ function newsList(limit, admin = false) {
 }
 
 /* =========================================================================
- * MODALES (formularios de edición)
+ * MODALES
  * ========================================================================= */
 const monitorOptions = (sel, list = S.monitors) => options(list.map(m => [m.id, m.name]), sel, { empty: 'Sin monitor' });
 const STATUS_OPTS = [['normal', 'Normal (cuenta en el plan)'], ['gratuita', 'Gratuita (no gasta sesión)'], ['cerrada', 'Cerrada (no se puede reservar)']];
 
 function modalSession(id) {
   const s = byId(S.sessions, id);
-  const isNew = !s;
   const v = s || { date: ui.week < todayISO() ? todayISO() : ui.week, time: '10:00', duration: 60, title: '', monitorId: '', capacity: 8, status: 'normal', kind: 'grupo' };
   const attendees = s ? confirmedOf(s) : [];
   const freed = s ? S.bookings.filter(b => b.sessionId === s.id && b.status === 'liberada') : [];
+  const waits = s ? S.waitlist.filter(w => w.sessionId === s.id) : [];
   const candidates = clients().filter(u => u.active && !attendees.some(b => b.userId === u.id));
-  openModal(`${modalHead(isNew ? 'Nueva sesión puntual' : `${v.title} · ${fmtDate(v.date)}`)}
+  openModal(`${modalHead(s ? `${v.title} · ${fmtDate(v.date)}` : 'Nueva sesión puntual')}
     <form data-form="session" data-id="${s?.id || ''}">
       <div class="fields">
         ${field('Clase', `<input name="title" required value="${esc(v.title)}" placeholder="Funcional, HIIT…">`)}
@@ -741,15 +713,16 @@ function modalSession(id) {
         ${v.kind === 'grupo' ? field('Plazas', `<input name="capacity" type="number" min="1" required value="${v.capacity}">`) : ''}
       </div>
       ${v.kind === 'grupo' ? field('Tipo de hora', `<select name="status">${options(STATUS_OPTS, v.status)}</select>`) : ''}
-      <div class="actions">${s ? '<button type="button" class="btn danger" data-act="delete-session" data-id="' + s.id + '">Eliminar sesión</button>' : ''}<button class="btn">Guardar</button></div>
+      <div class="actions">${s ? `<button type="button" class="btn danger" data-act="delete-session" data-id="${s.id}">Eliminar sesión</button>` : ''}<button class="btn">Guardar</button></div>
     </form>
     ${s && s.kind === 'grupo' ? `<h3 style="margin-top:1.25rem">Asistentes (${attendees.length}/${s.capacity})</h3>
       <ul class="list">${attendees.map(b => `<li><span class="grow">${esc(userName(b.userId))} ${b.source === 'fijo' ? '<span class="badge ok">Fija</span>' : ''}${b.userBonoId ? '<span class="badge">Bono</span>' : ''}</span>
-        <button class="btn ghost sm" data-act="admin-release" data-id="${b.id}" data-session="${s.id}">Quitar</button></li>`).join('') || '<li class="muted">Nadie apuntado.</li>'}</ul>
+        ${!isPast(s.date, s.time) ? `<button class="btn ghost sm" data-act="admin-release" data-id="${b.id}" data-session="${s.id}">Quitar</button>` : ''}</li>`).join('') || '<li class="muted">Nadie apuntado.</li>'}</ul>
       ${freed.length ? `<p class="small muted">Desbloqueada por: ${freed.map(b => esc(userName(b.userId))).join(', ')}</p>` : ''}
+      ${waits.length ? `<p class="small"><b>Lista de espera:</b> ${waits.map(w => esc(userName(w.userId))).join(', ')}</p>` : ''}
       ${s.status !== 'cerrada' && !isPast(s.date, s.time) ? `<form data-form="admin-add-booking" data-id="${s.id}" class="row" style="margin-top:.5rem">
         <select name="userId" style="flex:1;min-width:180px" required>${options(candidates.map(u => [u.id, u.name]), '', { empty: 'Apuntar a un cliente…' })}</select><button class="btn sm">Apuntar</button></form>` : ''}` : ''}
-    ${s && s.kind === 'individual' ? `<p style="margin-top:1rem">Entreno personal de <b>${esc(confirmedOf(s).map(b => userName(b.userId)).join(', ') || '—')}</b></p>` : ''}`);
+    ${s && s.kind === 'individual' ? `<p style="margin-top:1rem">Entreno personal de <b>${esc(attendees.map(b => userName(b.userId)).join(', ') || '—')}</b></p>` : ''}`);
 }
 
 function modalTemplate(id) {
@@ -764,12 +737,13 @@ function modalTemplate(id) {
         ${field('Monitor', `<select name="monitorId">${monitorOptions(t.monitorId)}</select>`)}
         ${field('Plazas', `<input name="capacity" type="number" min="1" required value="${t.capacity}">`)}
       </div>
+      ${id ? '<p class="small muted">Si cambias el día o la hora, se anulan las reservas futuras de esta clase (los clientes reciben aviso) y tendrás que revisar sus horas fijas.</p>' : ''}
       <div class="actions">${id ? `<button type="button" class="btn danger" data-act="delete-template" data-id="${id}">Eliminar</button>` : ''}<button class="btn">Guardar</button></div>
     </form>`);
 }
 
 function modalUser(id) {
-  const u = byId(S.users, id) || mkUser({ id: '' });
+  const u = byId(S.users, id) || { name: '', email: '', phone: '', role: 'cliente', planId: '', active: true, fixedSlots: [], notes: '' };
   const slots = [...new Map([...S.templates].sort((a, b) => a.weekday - b.weekday || a.time.localeCompare(b.time))
     .map(t => [`${t.weekday}|${t.time}`, t])).values()];
   const has = t => u.fixedSlots.some(f => f.weekday === t.weekday && f.time === t.time);
@@ -784,16 +758,18 @@ function modalUser(id) {
     <form data-form="user" data-id="${id || ''}">
       <div class="fields">
         ${field('Nombre y apellidos', `<input name="name" required value="${esc(u.name)}">`)}
-        ${field('Email', `<input name="email" type="email" value="${esc(u.email)}">`)}
+        ${field('Email (para entrar)', `<input name="email" type="email" required value="${esc(u.email)}" autocomplete="off">`)}
+        ${field(id ? 'Nueva contraseña (vacío = no cambiar)' : 'Contraseña inicial (mín. 8)', `<input name="password" type="text" ${id ? '' : 'required'} minlength="8" autocomplete="off">`)}
         ${field('Teléfono', `<input name="phone" type="tel" value="${esc(u.phone)}">`)}
         ${field('Tipo', `<select name="role">${options([['cliente', 'Cliente'], ['admin', 'Administración']], u.role)}</select>`)}
         ${field('Plan', `<select name="planId">${options(S.plans.map(p => [p.id, `${p.name} · ${weeklyLabel(p)}${p.individual ? ' · personal' : ''}`]), u.planId, { empty: 'Sin plan (solo bonos)' })}</select>`)}
       </div>
-      <label class="check"><input type="checkbox" name="active" ${u.active ? 'checked' : ''}> Usuario activo</label>
+      ${id ? '' : '<p class="small muted">Dale al cliente su email y esta contraseña; podrá cambiarla desde la app pulsando su nombre.</p>'}
+      <label class="check"><input type="checkbox" name="active" ${u.active ? 'checked' : ''}> Usuario activo (si lo desmarcas no podrá entrar ni reservar)</label>
       <div class="field" style="margin-top:.75rem"><label>Horas fijas (se le reservan automáticamente cada semana)</label>
         ${slots.length ? `<div class="checks">${checks}</div>` : '<p class="muted small">Crea primero el horario semanal.</p>'}</div>
       ${field('Notas internas', `<textarea name="notes">${esc(u.notes)}</textarea>`)}
-      <div class="actions">${id && id !== ui.userId ? `<button type="button" class="btn danger" data-act="delete-user" data-id="${id}">Eliminar usuario</button>` : ''}<button class="btn">Guardar</button></div>
+      <div class="actions">${id && id !== authUser.id ? `<button type="button" class="btn danger" data-act="delete-user" data-id="${id}">Eliminar usuario</button>` : ''}<button class="btn">Guardar</button></div>
     </form>
     ${id ? `<h3 style="margin-top:1.25rem">Bonos</h3>
       <ul class="list">${bonos.map(b => `<li><span class="grow">${esc(b.name)}<br><span class="small muted">Quedan ${b.remaining}/${b.total}${b.expiresAt ? ` · caduca ${fmtDate(b.expiresAt)}` : ''}</span></span>
@@ -801,7 +777,7 @@ function modalUser(id) {
         <button class="btn ghost sm" data-act="delete-userbono" data-id="${b.id}" data-user="${id}">Quitar</button></li>`).join('') || '<li class="muted">Sin bonos.</li>'}</ul>
       ${S.bonoTypes.length ? `<form data-form="sell-bono" data-id="${id}" class="row" style="margin-top:.5rem">
         <select name="bonoTypeId" style="flex:1;min-width:180px">${options(S.bonoTypes.map(t => [t.id, `${t.name} · ${money(t.price)}`]), '')}</select>
-        <label class="check"><input type="checkbox" name="paid" checked> Pagado</label><button class="btn sm">Añadir bono</button></form>` : ''}` : ''}`);
+        <label class="check"><input type="checkbox" name="paid" checked> Pagado</label><button class="btn sm">Añadir bono</button></form>` : '<p class="small muted">Crea antes algún tipo de bono en la sección Bonos.</p>'}` : ''}`);
 }
 
 function modalMonitor(id) {
@@ -876,23 +852,23 @@ function modalBonoType(id) {
 function modalApptConfirm(time) {
   const u = me(); const svc = serviceOf(ui.svcId);
   const bono = activeBono(u.id, svc.id, ui.svcDate);
-  openModal(`${modalHead(`${svc.name}`)}
+  openModal(`${modalHead(svc.name)}
     <p><b>${fmtLong(ui.svcDate)}</b> a las <b>${time}</b> · ${svc.duration} min</p>
     <form data-form="appt" data-time="${time}">
       ${bono ? `<label class="check"><input type="radio" name="pay" value="bono" checked> Usar mi bono "${esc(bono.name)}" (quedan ${bono.remaining})</label>
-        <label class="check"><input type="radio" name="pay" value="centro"> Pagar en el centro: ${money(svc.price)}</label>`
-      : `<p>Precio: <b>${money(svc.price)}</b>, se paga en el centro.</p><input type="hidden" name="pay" value="centro">`}
+        <label class="check"><input type="radio" name="pay" value="centro"> Pagar ${money(svc.price)}</label>`
+      : `<p>Precio: <b>${money(svc.price)}</b>. ${payable() ? 'Puedes pagarlo ahora con tarjeta o después en el centro.' : 'Se paga en el centro.'}</p><input type="hidden" name="pay" value="centro">`}
+      ${payable() ? '<label class="check"><input type="checkbox" name="payNow"> Pagar ahora con tarjeta (si no usas bono)</label>' : ''}
       <div class="actions"><button type="button" class="btn ghost" data-act="close-modal">Volver</button><button class="btn">Confirmar cita</button></div>
     </form>`);
 }
 
 function modalAdminAppt() {
-  const svc = S.services[0];
   openModal(`${modalHead('Nueva cita')}
     <form data-form="admin-appt">
       <div class="fields">
         ${field('Cliente', `<select name="userId" required>${options(clients().filter(u => u.active).map(u => [u.id, u.name]), '', { empty: 'Elige…' })}</select>`)}
-        ${field('Servicio', `<select name="serviceId">${options(S.services.map(s => [s.id, `${s.name} · ${money(s.price)}`]), svc?.id)}</select>`)}
+        ${field('Servicio', `<select name="serviceId">${options(S.services.map(s => [s.id, `${s.name} · ${money(s.price)}`]), S.services[0]?.id)}</select>`)}
         ${field('Día', `<input name="date" type="date" required value="${todayISO()}">`)}
         ${field('Hora', '<input name="time" type="time" step="900" required>')}
       </div>
@@ -903,15 +879,31 @@ function modalAdminAppt() {
 }
 
 function modalPersonal(time) {
-  const u = me(); const date = ui.personalDate;
+  const date = ui.personalDate;
   const free = freeMonitors(date, time, 60);
-  const q = evalQuota(u, date);
   openModal(`${modalHead('Entreno personal')}
     <p><b>${fmtLong(date)}</b> a las <b>${time}</b> · 60 min</p>
     <form data-form="personal" data-time="${time}">
       ${field('Monitor', `<select name="monitorId">${options(free.map(m => [m.id, m.name]), free[0]?.id, { empty: 'Que lo asigne el centro' })}</select>`)}
-      ${q.bono ? `<p class="small">Se gastará 1 uso de tu bono "${esc(q.bono.name)}".</p>` : ''}
       <div class="actions"><button type="button" class="btn ghost" data-act="close-modal">Volver</button><button class="btn">Reservar</button></div>
+    </form>`);
+}
+
+function modalNotifs() {
+  const list = S.notifications;
+  openModal(`${modalHead('Avisos')}
+    ${list.length ? `<ul class="list">${list.map(n => `<li><span class="grow"><b>${esc(n.title)}</b>${n.readAt ? '' : ' <span class="badge warn">Nuevo</span>'}<br><span class="small">${esc(n.body)}</span><br><span class="small muted">${fmtStamp(n.createdAt)}</span></span></li>`).join('')}</ul>` : '<p class="muted">No tienes avisos.</p>'}
+    <p class="small muted" style="margin-top:1rem">Aquí te avisamos de recordatorios (24 h antes), plazas liberadas de la lista de espera, cambios y cancelaciones.</p>`);
+}
+
+function modalAccount() {
+  const u = me();
+  openModal(`${modalHead('Mi cuenta')}
+    <p>${esc(u.name)}<br><span class="small muted">${esc(u.email)}</span></p>
+    <form data-form="my-password">
+      ${field('Nueva contraseña (mínimo 8 caracteres)', '<input name="password" type="password" minlength="8" required autocomplete="new-password">')}
+      ${field('Repítela', '<input name="password2" type="password" minlength="8" required autocomplete="new-password">')}
+      <div class="actions"><button class="btn">Cambiar contraseña</button></div>
     </form>`);
 }
 
@@ -919,127 +911,100 @@ function modalPersonal(time) {
  * EVENTOS: clics
  * ========================================================================= */
 const ACTIONS = {
-  login: d => { ui.userId = d.id; ui.view = null; prefSet(USER_KEY, d.id); render(); },
-  logout: () => { ui.userId = null; prefSet(USER_KEY, null); render(); },
+  logout: async () => { await sb.auth.signOut(); },
+  'auth-view': d => { ui.auth = d.v; render(); },
   nav: d => { ui.view = d.view; closeModal(); render(); window.scrollTo(0, 0); },
-  week: d => { ui.week = addDays(ui.week, num(d.d)); render(); },
-  'week-today': () => { ui.week = mondayOf(todayISO()); render(); },
+  week: d => { ui.week = addDays(ui.week, num(d.d)); act(async () => {}); },
+  'week-today': () => { ui.week = mondayOf(todayISO()); act(async () => {}); },
   'close-modal': () => closeModal(),
+  notifs: () => {
+    modalNotifs();
+    if (unread()) act(() => rpc('mark_notifications_read'));
+  },
+  account: () => modalAccount(),
 
   /* cliente */
-  book: d => {
-    const s = byId(S.sessions, d.id); const u = me();
-    const ev = evalBooking(u, s);
-    if (!ev.ok) return toast(ev.reason, 'error');
-    if (ev.bono && !confirm(`Ya has usado las sesiones de tu plan esta semana. ¿Gastar 1 uso del bono "${ev.bono.name}"?`)) return;
-    bookSession(u, s, ev); save(); render(); toast(`Reservado: ${s.title}, ${fmtDate(s.date)} a las ${s.time}`);
-  },
+  book: d => act(() => withBonoConfirm(useBono => rpc('book_session', { p_session: d.id, p_use_bono: useBono })),
+    r => r === 'bono' ? 'Reservado con tu bono' : 'Reservado'),
   release: d => {
-    const b = byId(S.bookings, d.id); const s = byId(S.sessions, b?.sessionId);
-    if (!b || !s) return;
-    if (!canModify(s.date, s.time)) return toast(`Solo se puede cancelar hasta ${S.settings.cancelHours} h antes.`, 'error');
-    const fixed = b.source === 'fijo';
-    if (!confirm(fixed ? `¿Desbloquear tu hora fija del ${fmtDate(s.date)} a las ${s.time}? La plaza quedará libre para otra persona.` : `¿Cancelar ${s.title} del ${fmtDate(s.date)} a las ${s.time}?`)) return;
-    releaseBooking(b); save(); render(); toast(fixed ? 'Hora desbloqueada. Puedes usar esa sesión otro día de la semana.' : 'Reserva cancelada');
+    if (!confirm(d.fixed ? '¿Desbloquear esta hora fija? La plaza quedará libre para otra persona y recuperas esa sesión para otro día de la semana.' : '¿Cancelar esta reserva?')) return;
+    act(() => rpc('release_booking', { p_booking: d.id }), d.fixed ? 'Hora desbloqueada' : 'Reserva cancelada');
   },
-  reblock: d => {
-    const b = byId(S.bookings, d.id); const s = byId(S.sessions, b?.sessionId); const u = me();
-    const ev = evalBooking(u, s);
-    if (!ev.ok) return toast(ev.reason, 'error');
-    if (ev.bono && !confirm(`Ya has usado las sesiones de tu plan esta semana. ¿Gastar 1 uso del bono "${ev.bono.name}"?`)) return;
-    b.status = 'confirmada'; b.userBonoId = useBono(ev.bono); save(); render(); toast('Hora fija bloqueada de nuevo');
-  },
+  'join-wait': d => act(() => rpc('join_waitlist', { p_session: d.id }), 'Estás en la lista de espera. Si se libera plaza te apuntamos y te avisamos.'),
+  'leave-wait': d => act(() => rpc('leave_waitlist', { p_session: d.id }), 'Has salido de la lista de espera'),
   'svc-pick': d => { ui.svcId = d.id; render(); },
   'svc-slot': d => modalApptConfirm(d.time),
   'personal-slot': d => modalPersonal(d.time),
   'appt-cancel': d => {
-    const a = byId(S.appointments, d.id); if (!a) return;
-    if (!canModify(a.date, a.time)) return toast(`Solo se puede cancelar hasta ${S.settings.cancelHours} h antes.`, 'error');
-    if (!confirm(`¿Cancelar la cita de ${a.serviceName} del ${fmtDate(a.date)} a las ${a.time}?`)) return;
-    if (a.userBonoId) refundBono(a.userBonoId);
-    a.status = 'cancelada'; save(); render(); toast('Cita cancelada');
+    if (!confirm('¿Cancelar esta cita?')) return;
+    act(() => rpc('cancel_appointment', { p_id: d.id }), 'Cita cancelada');
   },
+  pay: d => act(async () => {
+    const { url } = await fn('create-checkout', { kind: d.kind, id: d.id });
+    location.href = url;
+    return false;
+  }),
 
   /* administración */
   'edit-session': d => modalSession(d.id),
   'new-session': () => modalSession(null),
   'delete-session': d => {
     const s = byId(S.sessions, d.id);
-    const n = taken(s);
-    if (!confirm(`¿Eliminar esta sesión?${n ? ` Tiene ${n} reserva(s), se anularán.` : ''}`)) return;
-    deleteSessions([s.id]); save(); closeModal(); render(); toast('Sesión eliminada');
+    if (!confirm(`¿Eliminar esta sesión?${s?.taken ? ` Tiene ${s.taken} reserva(s): se anularán y se avisará a los clientes.` : ''}`)) return;
+    closeModal(); act(async () => must(await sb.from('sessions').delete().eq('id', d.id)), 'Sesión eliminada');
   },
   'admin-release': d => {
-    const b = byId(S.bookings, d.id); if (!b) return;
-    if (!confirm(`¿Quitar a ${userName(b.userId)} de esta sesión?`)) return;
-    releaseBooking(b); save(); render();
-    if (byId(S.sessions, d.session)) modalSession(d.session); else closeModal();
+    const b = byId(S.bookings, d.id);
+    if (!confirm(`¿Quitar a ${userName(b?.userId)} de esta sesión? Recibirá un aviso.`)) return;
+    act(async () => { await rpc('release_booking', { p_booking: d.id }); }).then(() => byId(S.sessions, d.session) ? modalSession(d.session) : closeModal());
   },
   'edit-template': d => modalTemplate(d.id),
   'delete-template': d => {
     const t = byId(S.templates, d.id);
-    const future = S.sessions.filter(s => s.templateId === t.id && !isPast(s.date, s.time));
-    const n = future.reduce((acc, s) => acc + taken(s), 0);
-    if (!confirm(`¿Eliminar ${t.title} de los ${DAYS[t.weekday - 1].toLowerCase()} a las ${t.time}? Se borrarán ${future.length} sesión(es) futuras${n ? ` con ${n} reserva(s)` : ''}.`)) return;
-    S.templates = S.templates.filter(x => x.id !== t.id);
-    deleteSessions(future.map(s => s.id));
-    save(); closeModal(); render(); toast('Clase eliminada del horario');
+    if (!confirm(`¿Eliminar ${t.title} de los ${DAYS[t.weekday - 1].toLowerCase()} a las ${t.time}? Se borrarán sus sesiones futuras y se avisará a quien tenga reserva.`)) return;
+    closeModal(); act(() => rpc('admin_delete_template', { p_id: d.id }), 'Clase eliminada del horario');
   },
   'edit-user': d => modalUser(d.id),
   'delete-user': d => {
     const u = byId(S.users, d.id);
-    if (!confirm(`¿Eliminar a ${u.name}? Se borrarán sus reservas futuras. Si solo quieres darle de baja, desmarca "Usuario activo".`)) return;
-    const now = new Date();
-    S.bookings = S.bookings.filter(b => { if (b.userId !== u.id) return true; const s = byId(S.sessions, b.sessionId); return s && startsAt(s.date, s.time) < now; });
-    S.sessions = S.sessions.filter(s => s.kind !== 'individual' || S.bookings.some(b => b.sessionId === s.id));
-    S.appointments.forEach(a => { if (a.userId === u.id && startsAt(a.date, a.time) >= now) a.status = 'cancelada'; });
-    S.users = S.users.filter(x => x.id !== u.id);
-    save(); closeModal(); render(); toast('Usuario eliminado');
+    if (!confirm(`¿Eliminar a ${u.name} y TODO su historial? Si solo quieres darle de baja, desmarca "Usuario activo".`)) return;
+    closeModal(); act(() => fn('admin-users', { action: 'delete', userId: d.id }), 'Usuario eliminado');
   },
   'delete-userbono': d => {
     if (!confirm('¿Quitar este bono al cliente?')) return;
-    S.userBonos = S.userBonos.filter(b => b.id !== d.id);
-    S.bookings.forEach(b => { if (b.userBonoId === d.id) b.userBonoId = null; });
-    save(); render(); modalUser(d.user);
+    act(async () => must(await sb.from('user_bonos').delete().eq('id', d.id))).then(() => modalUser(d.user));
   },
   'edit-monitor': d => modalMonitor(d.id),
   'delete-monitor': d => {
     if (!confirm('¿Eliminar este monitor? Sus clases quedarán "sin monitor".')) return;
-    S.monitors = S.monitors.filter(m => m.id !== d.id);
-    S.sessions.forEach(s => { if (s.monitorId === d.id) s.monitorId = ''; });
-    S.templates.forEach(t => { if (t.monitorId === d.id) t.monitorId = ''; });
-    save(); closeModal(); render();
+    closeModal(); act(async () => must(await sb.from('monitors').delete().eq('id', d.id)));
   },
   'appt-filter': d => { ui.apptFilter = d.f; render(); },
-  'appt-paid': d => { const a = byId(S.appointments, d.id); a.paid = true; save(); render(); toast('Marcada como cobrada'); },
+  'appt-paid': d => act(async () => must(await sb.from('appointments').update({ paid: true }).eq('id', d.id)), 'Marcada como cobrada'),
   'admin-new-appt': () => modalAdminAppt(),
   'edit-bonotype': d => modalBonoType(d.id),
-  'delete-bonotype': d => { if (!confirm('¿Eliminar este tipo de bono? Los ya vendidos se mantienen.')) return; S.bonoTypes = S.bonoTypes.filter(t => t.id !== d.id); save(); closeModal(); render(); },
-  'bono-paid': d => { byId(S.userBonos, d.id).paid = true; save(); render(); },
+  'delete-bonotype': d => {
+    if (!confirm('¿Eliminar este tipo de bono? Los ya vendidos se mantienen.')) return;
+    closeModal(); act(async () => must(await sb.from('bono_types').delete().eq('id', d.id)));
+  },
+  'bono-paid': d => act(async () => must(await sb.from('user_bonos').update({ paid: true }).eq('id', d.id)), 'Bono cobrado'),
   'edit-news': d => modalNews(d.id),
-  'delete-news': d => { if (!confirm('¿Eliminar esta noticia?')) return; S.news = S.news.filter(n => n.id !== d.id); save(); closeModal(); render(); },
+  'delete-news': d => {
+    if (!confirm('¿Eliminar esta noticia?')) return;
+    closeModal(); act(async () => must(await sb.from('news').delete().eq('id', d.id)));
+  },
   'edit-plan': d => modalPlan(d.id),
   'delete-plan': d => {
     const n = S.users.filter(u => u.planId === d.id).length;
     if (n) return toast(`No se puede eliminar: ${n} usuario(s) tienen este plan.`, 'error');
     if (!confirm('¿Eliminar este plan?')) return;
-    S.plans = S.plans.filter(p => p.id !== d.id); save(); closeModal(); render();
+    closeModal(); act(async () => must(await sb.from('plans').delete().eq('id', d.id)));
   },
   'edit-service': d => modalService(d.id),
   'delete-service': d => {
     if (S.appointments.some(a => a.serviceId === d.id && a.status === 'confirmada' && a.date >= todayISO())) return toast('Tiene citas próximas: cancélalas antes.', 'error');
     if (!confirm('¿Eliminar este servicio?')) return;
-    S.services = S.services.filter(s => s.id !== d.id); save(); closeModal(); render();
-  },
-  export: () => {
-    const blob = new Blob([JSON.stringify(S, null, 2)], { type: 'application/json' });
-    const a = document.createElement('a');
-    a.href = URL.createObjectURL(blob); a.download = `nf-copia-${todayISO()}.json`; a.click();
-    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
-  },
-  reset: () => {
-    if (!confirm('Se borrarán TODOS los datos y se cargarán los de ejemplo. ¿Seguro?')) return;
-    S = seed(); save(); ui.userId = null; prefSet(USER_KEY, null); render();
+    closeModal(); act(async () => must(await sb.from('services').delete().eq('id', d.id)));
   },
 };
 
@@ -1047,162 +1012,149 @@ const ACTIONS = {
  * EVENTOS: formularios
  * ========================================================================= */
 const FORMS = {
+  async login(fd) {
+    const { error } = await sb.auth.signInWithPassword({ email: fd.get('email').trim(), password: fd.get('password') });
+    if (error) throw error;
+  },
+  async forgot(fd) {
+    const { error } = await sb.auth.resetPasswordForEmail(fd.get('email').trim(), { redirectTo: location.origin + location.pathname });
+    if (error) throw error;
+    toast('Si el email existe, te llegará un enlace en unos minutos (revisa también spam).');
+    ui.auth = 'login'; render();
+  },
+  async bootstrap(fd) {
+    if (fd.get('password') !== fd.get('password2')) throw new Error('Las contraseñas no coinciden');
+    const email = fd.get('email').trim();
+    await fn('admin-users', { action: 'bootstrap', name: fd.get('name').trim(), email, password: fd.get('password') });
+    ui.hasAdmin = true;
+    const { error } = await sb.auth.signInWithPassword({ email, password: fd.get('password') });
+    if (error) throw error;
+  },
+  async 'my-password'(fd) {
+    if (fd.get('password') !== fd.get('password2')) throw new Error('Las contraseñas no coinciden');
+    const { error } = await sb.auth.updateUser({ password: fd.get('password') });
+    if (error) throw error;
+    closeModal(); toast('Contraseña cambiada');
+  },
+
   session(fd, f) {
     const id = f.dataset.id;
-    const s = byId(S.sessions, id) || { id: uid(), kind: 'grupo', templateId: null, status: 'normal', capacity: 1 };
-    const prevStatus = s.status;
-    Object.assign(s, {
-      title: fd.get('title').trim(), date: fd.get('date'), time: fd.get('time'), duration: num(fd.get('duration'), 60),
-      monitorId: fd.get('monitorId') || '',
-    });
-    if (s.kind === 'grupo') {
-      const cap = num(fd.get('capacity'), 1);
-      if (id && cap < taken(s)) return toast(`Hay ${taken(s)} personas apuntadas: no puedes bajar a ${cap} plazas.`, 'error');
-      s.capacity = cap; s.status = fd.get('status');
-    }
-    if (!id) S.sessions.push(s);
-    if (s.status === 'cerrada' && prevStatus !== 'cerrada') {
-      const n = taken(s);
-      if (n && !confirm(`Al cerrarla se anulan ${n} reserva(s). ¿Continuar?`)) { s.status = prevStatus; return; }
-      closeSession(s);
-    }
-    syncFixed(); save(); render(); modalSession(s.id); toast('Sesión guardada');
+    const s = byId(S.sessions, id);
+    const row = { title: fd.get('title').trim(), date: fd.get('date'), time: fd.get('time'), duration: num(fd.get('duration'), 60), monitor_id: fd.get('monitorId') || null };
+    if (!s || s.kind === 'grupo') { row.capacity = num(fd.get('capacity'), 1); row.status = fd.get('status'); }
+    if (s && row.status === 'cerrada' && s.status !== 'cerrada' && s.taken && !confirm(`Al cerrarla se anulan ${s.taken} reserva(s) y se avisa a esos clientes. ¿Continuar?`)) return;
+    return act(async () => {
+      if (s) must(await sb.from('sessions').update(row).eq('id', id));
+      else must(await sb.from('sessions').insert({ ...row, kind: 'grupo' }));
+    }, 'Sesión guardada').then(() => closeModal());
   },
   'admin-add-booking'(fd, f) {
-    const s = byId(S.sessions, f.dataset.id); const u = byId(S.users, fd.get('userId'));
-    if (!u) return;
-    const ev = evalBooking(u, s);
-    if (!ev.ok) {
-      if (!ev.limit) return toast(ev.reason, 'error');
-      if (!confirm(`${u.name}: ${ev.reason}. ¿Apuntarle igualmente (sin gastar bono)?`)) return;
-      bookSession(u, s, {});
-    } else bookSession(u, s, ev);
-    save(); render(); modalSession(s.id);
+    const sid = f.dataset.id, uid = fd.get('userId');
+    return act(async () => {
+      try { return await rpc('book_session', { p_session: sid, p_user: uid }); } catch (e) {
+        if (e?.message === 'NEEDS_BONO') {
+          if (confirm(`${userName(uid)} ya ha usado su plan esa semana pero tiene bono. ¿Gastar 1 uso del bono?\n(Cancelar = apuntarle igualmente sin gastar bono)`)) return rpc('book_session', { p_session: sid, p_user: uid, p_use_bono: true });
+          return rpc('book_session', { p_session: sid, p_user: uid, p_force: true });
+        }
+        if (/sesiones del plan/.test(e?.message) && confirm(`${userName(uid)}: ${e.message}. ¿Apuntarle igualmente?`)) return rpc('book_session', { p_session: sid, p_user: uid, p_force: true });
+        throw e;
+      }
+    }, 'Cliente apuntado').then(() => byId(S.sessions, sid) && modalSession(sid));
   },
   template(fd, f) {
-    const id = f.dataset.id;
-    const t = byId(S.templates, id) || { id: uid() };
-    const before = { weekday: t.weekday, time: t.time };
-    Object.assign(t, {
-      weekday: num(fd.get('weekday'), 1), time: fd.get('time'), duration: num(fd.get('duration'), 60),
-      title: fd.get('title').trim(), monitorId: fd.get('monitorId') || '', capacity: num(fd.get('capacity'), 8),
-    });
-    if (!id) {
-      S.templates.push(t);
-      for (const monday of S.generatedWeeks) { // añadir a semanas ya generadas (solo futuro)
-        const date = addDays(monday, t.weekday - 1);
-        if (!isPast(date, t.time)) S.sessions.push(sessionFromTemplate(t, date));
-      }
-    } else {
-      const moved = before.weekday !== t.weekday || before.time !== t.time;
-      for (const s of S.sessions.filter(x => x.templateId === t.id && !isPast(x.date, x.time))) {
-        if (moved) { deleteSessions([s.id]); continue; }
-        Object.assign(s, { duration: t.duration, title: t.title, monitorId: t.monitorId, capacity: Math.max(t.capacity, taken(s)) });
-      }
-      if (moved) for (const monday of S.generatedWeeks) {
-        const date = addDays(monday, t.weekday - 1);
-        if (!isPast(date, t.time)) S.sessions.push(sessionFromTemplate(t, date));
-      }
-      if (moved) toast('Has cambiado día u hora: las reservas futuras de esta clase se han anulado. Revisa las horas fijas de los clientes.');
-    }
-    syncFixed(); save(); closeModal(); render();
+    closeModal();
+    return act(() => rpc('admin_save_template', {
+      p_id: f.dataset.id || null, p_weekday: num(fd.get('weekday'), 1), p_time: fd.get('time'), p_duration: num(fd.get('duration'), 60),
+      p_title: fd.get('title').trim(), p_monitor: fd.get('monitorId') || null, p_capacity: num(fd.get('capacity'), 8),
+    }), 'Horario guardado');
   },
   user(fd, f) {
-    const id = f.dataset.id;
-    const u = byId(S.users, id) || mkUser({});
+    let id = f.dataset.id;
+    const old = byId(S.users, id);
     const fixed = fd.getAll('fixed').map(v => { const [w, t] = v.split('|'); return { weekday: num(w), time: t }; });
     const plan = byId(S.plans, fd.get('planId'));
     if (plan?.weekly != null && fixed.length > plan.weekly) return toast(`El plan ${plan.name} permite ${plan.weekly} sesiones por semana y has marcado ${fixed.length} horas fijas.`, 'error');
-    if (fd.get('role') !== 'admin' && id === ui.userId) return toast('No puedes quitarte a ti misma el acceso de administración.', 'error');
-    Object.assign(u, {
-      name: fd.get('name').trim(), email: fd.get('email').trim(), phone: fd.get('phone').trim(), role: fd.get('role'),
-      planId: fd.get('planId') || null, active: fd.get('active') === 'on', fixedSlots: fixed, notes: fd.get('notes'),
-    });
-    if (!id) S.users.push(u);
-    pruneFixed(u); syncFixed(); save(); render(); modalUser(u.id); toast(id ? 'Usuario guardado' : 'Usuario dado de alta');
+    const email = fd.get('email').trim().toLowerCase(), password = fd.get('password');
+    return act(async () => {
+      if (!id) {
+        id = (await fn('admin-users', { action: 'create', email, password, name: fd.get('name').trim(), phone: fd.get('phone').trim(), role: fd.get('role'), planId: fd.get('planId') || null })).id;
+      } else {
+        if (email !== old.email) await fn('admin-users', { action: 'set-email', userId: id, email });
+        if (password) await fn('admin-users', { action: 'set-password', userId: id, password });
+      }
+      await rpc('admin_set_user', {
+        p_user: id, p_name: fd.get('name').trim(), p_phone: fd.get('phone').trim(), p_role: fd.get('role'), p_plan: fd.get('planId') || null,
+        p_active: fd.get('active') === 'on', p_notes: fd.get('notes'), p_fixed: fixed,
+      });
+    }, f.dataset.id ? 'Usuario guardado' : 'Usuario dado de alta').then(() => byId(S.users, id) && modalUser(id));
   },
   'sell-bono'(fd, f) {
-    const t = byId(S.bonoTypes, fd.get('bonoTypeId')); if (!t) return;
-    S.userBonos.push({
-      id: uid(), userId: f.dataset.id, bonoTypeId: t.id, name: t.name, scope: t.scope, total: t.uses, remaining: t.uses, price: t.price,
-      paid: fd.get('paid') === 'on', purchasedAt: todayISO(), expiresAt: t.validityDays ? addDays(todayISO(), t.validityDays) : null,
-    });
-    save(); render(); modalUser(f.dataset.id); toast(`Bono "${t.name}" añadido`);
+    return act(() => rpc('admin_sell_bono', { p_user: f.dataset.id, p_type: fd.get('bonoTypeId'), p_paid: fd.get('paid') === 'on' }), 'Bono añadido')
+      .then(() => modalUser(f.dataset.id));
   },
   async monitor(fd, f) {
-    const id = f.dataset.id;
-    const m = byId(S.monitors, id) || { id: uid(), photo: '' };
-    m.name = fd.get('name').trim(); m.specialty = fd.get('specialty').trim();
+    const row = { name: fd.get('name').trim(), specialty: fd.get('specialty').trim() };
+    if (fd.get('removePhoto') === 'on') row.photo = '';
     const file = fd.get('photo');
-    if (fd.get('removePhoto') === 'on') m.photo = '';
-    if (file && file.size) { try { m.photo = await readImage(file, 400); } catch { return toast('No se ha podido leer la imagen', 'error'); } }
-    if (!id) S.monitors.push(m);
-    save(); closeModal(); render();
+    if (file && file.size) row.photo = await readImage(file, 400);
+    closeModal();
+    return act(async () => must(f.dataset.id ? await sb.from('monitors').update(row).eq('id', f.dataset.id) : await sb.from('monitors').insert(row)), 'Monitor guardado');
   },
   async news(fd, f) {
-    const id = f.dataset.id;
-    const n = byId(S.news, id) || { id: uid(), image: '', date: todayISO() };
-    n.title = fd.get('title').trim(); n.body = fd.get('body'); n.pinned = fd.get('pinned') === 'on';
-    if (fd.get('removeImage') === 'on') n.image = '';
+    const row = { title: fd.get('title').trim(), body: fd.get('body'), pinned: fd.get('pinned') === 'on' };
+    if (fd.get('removeImage') === 'on') row.image = '';
     const file = fd.get('image');
-    if (file && file.size) { try { n.image = await readImage(file, 1200); } catch { return toast('No se ha podido leer la imagen', 'error'); } }
-    if (!id) S.news.push(n);
-    save(); closeModal(); render(); toast('Noticia publicada');
+    if (file && file.size) row.image = await readImage(file, 1200);
+    closeModal();
+    return act(async () => must(f.dataset.id ? await sb.from('news').update(row).eq('id', f.dataset.id) : await sb.from('news').insert({ ...row, date: todayISO() })), 'Noticia publicada');
   },
   plan(fd, f) {
-    const id = f.dataset.id;
-    const p = byId(S.plans, id) || { id: uid() };
     const w = fd.get('weekly');
-    Object.assign(p, { name: fd.get('name').trim(), weekly: w === '' ? null : num(w), individual: fd.get('individual') === 'on', color: fd.get('color') });
-    if (!id) S.plans.push(p);
-    save(); closeModal(); render();
+    const row = { name: fd.get('name').trim(), weekly: w === '' ? null : num(w), individual: fd.get('individual') === 'on', color: fd.get('color') };
+    closeModal();
+    return act(async () => must(f.dataset.id ? await sb.from('plans').update(row).eq('id', f.dataset.id) : await sb.from('plans').insert({ ...row, sort: S.plans.length + 1 })));
   },
   service(fd, f) {
-    const id = f.dataset.id;
-    const s = byId(S.services, id) || { id: uid() };
-    Object.assign(s, { name: fd.get('name').trim(), price: num(fd.get('price')), duration: num(fd.get('duration'), 30) });
-    if (!id) S.services.push(s);
-    save(); closeModal(); render();
+    const row = { name: fd.get('name').trim(), price: num(fd.get('price')), duration: num(fd.get('duration'), 30) };
+    closeModal();
+    return act(async () => must(f.dataset.id ? await sb.from('services').update(row).eq('id', f.dataset.id) : await sb.from('services').insert(row)));
   },
   bonotype(fd, f) {
-    const id = f.dataset.id;
-    const t = byId(S.bonoTypes, id) || { id: uid() };
     const v = fd.get('validityDays');
-    Object.assign(t, { name: fd.get('name').trim(), scope: fd.get('scope'), uses: num(fd.get('uses'), 1), price: num(fd.get('price')), validityDays: v === '' ? null : num(v) });
-    if (!id) S.bonoTypes.push(t);
-    save(); closeModal(); render();
+    const row = { name: fd.get('name').trim(), scope: fd.get('scope'), uses: num(fd.get('uses'), 1), price: num(fd.get('price')), validity_days: v === '' ? null : num(v) };
+    closeModal();
+    return act(async () => must(f.dataset.id ? await sb.from('bono_types').update(row).eq('id', f.dataset.id) : await sb.from('bono_types').insert(row)));
   },
   settings(fd) {
     const open = num(fd.get('openHour')), close = num(fd.get('closeHour'));
     if (close <= open) return toast('La hora de cierre debe ser posterior a la de apertura.', 'error');
-    Object.assign(S.settings, { centerName: fd.get('centerName').trim(), openHour: open, closeHour: close, cancelHours: num(fd.get('cancelHours')), openDays: fd.getAll('openDays').map(Number) });
-    save(); render(); toast('Ajustes guardados');
+    return act(async () => must(await sb.from('settings').update({
+      center_name: fd.get('centerName').trim(), open_hour: open, close_hour: close, cancel_hours: num(fd.get('cancelHours')),
+      open_days: fd.getAll('openDays').map(Number), online_payments: fd.get('onlinePayments') === 'on',
+    }).eq('id', 1)), 'Ajustes guardados');
   },
   appt(fd, f) {
-    const u = me(); const svc = serviceOf(ui.svcId); const time = f.dataset.time;
-    if (serviceBusy(svc.id, ui.svcDate, time, svc.duration) || isPast(ui.svcDate, time)) { closeModal(); render(); return toast('Ese hueco ya no está libre', 'error'); }
-    const bono = fd.get('pay') === 'bono' ? activeBono(u.id, svc.id, ui.svcDate) : null;
-    S.appointments.push({ id: uid(), serviceId: svc.id, serviceName: svc.name, userId: u.id, date: ui.svcDate, time, duration: svc.duration, price: svc.price, paid: false, userBonoId: useBono(bono), status: 'confirmada', createdAt: Date.now() });
-    save(); closeModal(); render(); toast(`Cita confirmada: ${svc.name}, ${fmtDate(ui.svcDate)} a las ${time}`);
+    const svc = serviceOf(ui.svcId); const time = f.dataset.time;
+    const useBono = fd.get('pay') === 'bono';
+    const payNow = !useBono && fd.get('payNow') === 'on';
+    closeModal();
+    return act(async () => {
+      const id = await rpc('book_appointment', { p_service: svc.id, p_date: ui.svcDate, p_time: time, p_use_bono: useBono });
+      if (payNow) { const { url } = await fn('create-checkout', { kind: 'appointment', id }); location.href = url; return false; }
+    }, `Cita confirmada: ${svc.name}, ${fmtDate(ui.svcDate)} a las ${time}`);
   },
   'admin-appt'(fd) {
-    const svc = serviceOf(fd.get('serviceId')); const u = byId(S.users, fd.get('userId'));
-    const date = fd.get('date'), time = fd.get('time');
-    if (!svc || !u) return;
-    if (serviceBusy(svc.id, date, time, svc.duration)) return toast(`Ya hay una cita de ${svc.name} que se solapa con esa hora.`, 'error');
-    const bono = fd.get('useBono') === 'on' ? activeBono(u.id, svc.id, date) : null;
-    S.appointments.push({ id: uid(), serviceId: svc.id, serviceName: svc.name, userId: u.id, date, time, duration: svc.duration, price: svc.price, paid: fd.get('paid') === 'on', userBonoId: useBono(bono), status: 'confirmada', createdAt: Date.now() });
-    save(); closeModal(); render(); toast(bono ? `Cita creada con el bono "${bono.name}"` : 'Cita creada');
+    const uid = fd.get('userId'), sid = fd.get('serviceId'), date = fd.get('date');
+    const useBono = fd.get('useBono') === 'on' && !!activeBono(uid, sid, date);
+    closeModal();
+    return act(() => rpc('book_appointment', { p_service: sid, p_date: date, p_time: fd.get('time'), p_use_bono: useBono, p_user: uid, p_paid: fd.get('paid') === 'on' }),
+      useBono ? 'Cita creada con el bono del cliente' : 'Cita creada');
   },
   personal(fd, f) {
-    const u = me(); const date = ui.personalDate; const time = f.dataset.time;
-    if (!freePersonalHours(date).includes(time)) { closeModal(); render(); return toast('Esa hora ya no está libre', 'error'); }
-    const q = evalQuota(u, date);
-    if (!q.ok) return toast(q.reason, 'error');
-    const s = { id: uid(), templateId: null, kind: 'individual', date, time, duration: 60, title: 'Entreno personal', monitorId: fd.get('monitorId') || '', capacity: 1, status: 'normal' };
-    S.sessions.push(s);
-    bookSession(u, s, q);
-    save(); closeModal(); render(); toast(`Entreno personal reservado: ${fmtDate(date)} a las ${time}`);
+    const time = f.dataset.time; const date = ui.personalDate;
+    closeModal();
+    return act(() => withBonoConfirm(useBono => rpc('book_personal', { p_date: date, p_time: time, p_monitor: fd.get('monitorId') || null, p_use_bono: useBono })),
+      `Entreno personal reservado: ${fmtDate(date)} a las ${time}`);
   },
 };
 
@@ -1211,37 +1163,64 @@ const FORMS = {
  * ========================================================================= */
 document.addEventListener('click', e => {
   const d = $('#modal');
-  if (e.target === d) return closeModal(); // clic en el fondo
+  if (e.target === d) return closeModal();
   const el = e.target.closest('[data-act]');
-  if (!el || el.disabled) return;
-  const fn = ACTIONS[el.dataset.act];
-  if (fn) { e.preventDefault(); fn(el.dataset, el); }
+  if (!el || el.disabled || (busy && el.dataset.act !== 'close-modal')) return;
+  const f = ACTIONS[el.dataset.act];
+  if (f) { e.preventDefault(); f(el.dataset, el); }
 });
-document.addEventListener('submit', e => {
+document.addEventListener('submit', async e => {
   const f = e.target.closest('form[data-form]');
   if (!f) return;
   e.preventDefault();
-  Promise.resolve(FORMS[f.dataset.form](new FormData(f), f)).catch(err => { console.error(err); toast('Ha ocurrido un error', 'error'); });
+  if (busy) return;
+  const btn = f.querySelector('button:not([type=button])');
+  if (btn) btn.disabled = true;
+  try { await FORMS[f.dataset.form](new FormData(f), f); } catch (err) { console.error(err); toast(errMsg(err), 'error'); } finally { if (btn) btn.disabled = false; }
 });
-document.addEventListener('change', async e => {
+document.addEventListener('change', e => {
   const k = e.target.dataset?.change;
   if (k === 'svc-date') { ui.svcDate = e.target.value || todayISO(); render(); }
-  if (k === 'personal-date') { ui.personalDate = e.target.value || todayISO(); render(); }
-  if (k === 'import') {
-    const file = e.target.files[0]; if (!file) return;
-    try {
-      const data = JSON.parse(await file.text());
-      if (!Array.isArray(data.users) || !Array.isArray(data.sessions) || !data.settings) throw new Error('formato');
-      if (!confirm('Se sustituirán todos los datos actuales por los de la copia. ¿Continuar?')) return;
-      S = data; save(); render(); toast('Copia restaurada');
-    } catch { toast('Ese archivo no es una copia válida de la app', 'error'); }
-  }
+  if (k === 'personal-date') { ui.personalDate = e.target.value || todayISO(); act(async () => {}); }
 });
 document.addEventListener('input', e => {
   if (e.target.dataset?.filter !== 'users') return;
   const q = e.target.value.trim().toLowerCase();
   document.querySelectorAll('tr[data-search]').forEach(tr => { tr.hidden = q && !tr.dataset.search.includes(q); });
 });
+// Al volver a la pestaña, recargar (otra persona ha podido reservar mientras tanto)
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'visible' && authUser && ui.ready && !$('#modal').open) act(async () => {});
+});
 
-if (ui.userId && !me()) ui.userId = null;
-render();
+async function enterApp(user) {
+  authUser = user; ui.ready = false; ui.noAccess = false; render();
+  try {
+    const prof = must(await sb.from('profiles').select('active').eq('id', user.id).maybeSingle());
+    if (!prof?.active) { ui.noAccess = true; render(); return; }
+    await go();
+    ui.ready = true; render();
+    const params = new URLSearchParams(location.search);
+    if (params.get('pago')) {
+      toast(params.get('pago') === 'ok' ? 'Pago recibido. Puede tardar unos segundos en aparecer como pagado.' : 'Pago cancelado: no se ha cobrado nada.', params.get('pago') === 'ok' ? '' : 'error');
+      history.replaceState(null, '', location.pathname);
+      if (params.get('pago') === 'ok') setTimeout(() => act(async () => {}), 4000);
+    }
+  } catch (e) {
+    console.error(e);
+    $('#app').innerHTML = `<div class="login"><div class="card"><h2>No se ha podido cargar</h2><p>${esc(errMsg(e))}</p><div class="actions"><button class="btn" onclick="location.reload()">Reintentar</button></div></div></div>`;
+  }
+}
+
+async function boot() {
+  sb.auth.onAuthStateChange((event, session) => {
+    if (event === 'PASSWORD_RECOVERY') setTimeout(() => { modalAccount(); toast('Escribe tu nueva contraseña'); }, 300);
+    if (event === 'SIGNED_IN' && session?.user && session.user.id !== authUser?.id) setTimeout(() => enterApp(session.user), 0);
+    if (event === 'SIGNED_OUT') { authUser = null; ui.ready = false; ui.view = null; closeModal(); render(); }
+  });
+  const { data } = await sb.auth.getSession();
+  if (data.session?.user) return enterApp(data.session.user);
+  try { ui.hasAdmin = (await sb.rpc('has_admin')).data !== false; } catch { ui.hasAdmin = true; }
+  render();
+}
+boot();
