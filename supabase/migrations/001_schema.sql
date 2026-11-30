@@ -21,7 +21,7 @@ create table plans (
 );
 insert into plans (name, weekly, individual, color, sort) values
   ('Platino', 2, false, '#8a94a6', 1), ('Bronce', 3, false, '#b87333', 2), ('Plata', 4, false, '#a8a9ad', 3),
-  ('Oro', null, false, '#d4a017', 4), ('Premium', null, true, '#7c3aed', 5);
+  ('Oro', null, false, '#d4a017', 4), ('Premium', null, true, '#121212', 5);
 
 create table services (
   id uuid primary key default gen_random_uuid(),

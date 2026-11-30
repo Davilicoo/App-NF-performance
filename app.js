@@ -235,7 +235,7 @@ function toast(msg, type = '') {
   setTimeout(() => el.remove(), 4500);
 }
 function logoHTML(big = false) {
-  return `<img src="assets/logo.png" alt="${esc(S.settings.centerName)}" onerror="this.hidden=true;this.nextElementSibling.hidden=false"><span class="logo-fallback" hidden>NF</span>${big ? '' : `<span>${esc(S.settings.centerName)}</span>`}`;
+  return `<img src="assets/logo.png" alt="${esc(S.settings.centerName)}" onerror="this.hidden=true;this.nextElementSibling.hidden=false"><span class="logo-fallback" hidden>NF</span>${big ? '' : '<span class="wordmark"><b>NF</b><span>PERFORMANCE</span></span>'}`;
 }
 function avatar(m, size = 'md') {
   if (!m) return `<span class="av av-${size}">?</span>`;
@@ -247,7 +247,7 @@ function planChip(p) {
 function statusBadge(s) {
   if (s.kind === 'individual') return '<span class="badge">Individual</span>';
   if (s.status === 'gratuita') return '<span class="badge free">Gratuita</span>';
-  if (s.status === 'cerrada') return '<span class="badge">Cerrada</span>';
+  if (s.status === 'cerrada') return '<span class="badge closed">Cerrada</span>';
   return '';
 }
 function options(list, selected, { empty } = {}) {
@@ -334,7 +334,7 @@ function navClient() {
 function render() {
   if (!authUser) return renderAuth();
   if (ui.noAccess) return renderNoAccess();
-  if (!ui.ready) { $('#app').innerHTML = '<p class="muted" style="text-align:center;margin-top:30vh">Cargando…</p>'; return; }
+  if (!ui.ready) { $('#app').innerHTML = '<div class="loading"><img src="assets/logo.png" alt="">Cargando</div>'; return; }
   const u = me();
   const nav = u.role === 'admin' ? NAV_ADMIN : navClient();
   const hidden = u.role === 'admin' ? ['admin-template'] : [];
@@ -345,7 +345,7 @@ function render() {
       <div class="top-inner">
         <div class="brand">${logoHTML()}</div>
         <div class="who">
-          <button class="bell" data-act="notifs" aria-label="Avisos${n ? `: ${n} sin leer` : ''}">🔔${n ? `<b>${n}</b>` : ''}</button>
+          <button class="bell" data-act="notifs" aria-label="Avisos${n ? `: ${n} sin leer` : ''}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 8a6 6 0 1 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/></svg>${n ? `<b>${n}</b>` : ''}</button>
           <button class="linkbtn" data-act="account" style="color:var(--ink);text-decoration:none"><span>${esc(u.name)}</span></button>
           <button class="btn ghost sm" data-act="logout">Salir</button>
         </div>
@@ -364,7 +364,7 @@ const VIEWS = {
     const bonos = S.userBonos.filter(b => b.userId === u.id && b.remaining > 0 && (!b.expiresAt || b.expiresAt >= todayISO()));
     const pct = p?.weekly ? Math.min(100, used / p.weekly * 100) : 0;
     const notes = S.notifications.filter(x => !x.readAt).slice(0, 3);
-    return `<h1>Hola, ${esc(u.name.split(' ')[0])}</h1>
+    return `<div class="hello"><h1><small>${esc(S.settings.centerName)}</small>Hola, ${esc(u.name.split(' ')[0])}</h1></div>
     ${notes.length ? `<div class="card" style="margin-bottom:1rem;border-color:var(--brand)"><div class="row spread"><h3 style="margin:0">Avisos nuevos</h3><button class="linkbtn small" data-act="notifs">Ver todos</button></div>
       <ul class="list">${notes.map(x => `<li><span class="grow"><b>${esc(x.title)}</b><br><span class="small">${esc(x.body)}</span></span></li>`).join('')}</ul></div>` : ''}
     <div class="grid">
