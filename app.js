@@ -254,7 +254,12 @@ function options(list, selected, { empty } = {}) {
   return (empty != null ? `<option value="">${esc(empty)}</option>` : '') +
     list.map(([v, l]) => `<option value="${esc(v)}" ${String(v) === String(selected ?? '') ? 'selected' : ''}>${esc(l)}</option>`).join('');
 }
-function field(label, input, cls = '') { return `<div class="field ${cls}"><label>${esc(label)}</label>${input}</div>`; }
+// Enlaza cada texto con su campo (for/id): el lector de pantalla lo anuncia y pulsar el texto lleva al campo.
+let fieldSeq = 0;
+function field(label, input, cls = '') {
+  const id = `f${++fieldSeq}`;
+  return `<div class="field ${cls}"><label for="${id}">${esc(label)}</label>${input.replace(/^<(input|select|textarea)\b/, `<$1 id="${id}"`)}</div>`;
+}
 function modalHead(title) { return `<div class="modal-head"><h2>${esc(title)}</h2><button class="x" type="button" data-act="close-modal" aria-label="Cerrar">×</button></div>`; }
 function openModal(html) { const d = $('#modal'); $('.modal-body', d).innerHTML = html; if (!d.open) d.showModal(); }
 function closeModal() { const d = $('#modal'); if (d.open) d.close(); }
@@ -376,7 +381,7 @@ function render() {
         <div class="brand">${logoHTML()}</div>
         <div class="who">
           <button class="bell" data-act="notifs" aria-label="Avisos${n ? `: ${n} sin leer` : ''}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 8a6 6 0 1 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/></svg>${n ? `<b>${n}</b>` : ''}</button>
-          <button class="linkbtn" data-act="account" style="color:var(--ink);text-decoration:none"><span>${esc(u.name)}</span></button>
+          <button class="account" data-act="account" aria-label="Mi cuenta: ${esc(u.name)}" title="Mi cuenta"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/></svg><span>${esc(u.name)}</span></button>
           <button class="btn ghost sm" data-act="logout">Salir</button>
         </div>
       </div>
@@ -555,7 +560,7 @@ const VIEWS = {
   'admin-users'() {
     const list = [...S.users].sort((a, b) => (a.role === b.role ? a.name.localeCompare(b.name) : a.role === 'admin' ? -1 : 1));
     return `<div class="section-head"><h1 style="margin:0">Usuarios</h1><button class="btn sm" data-act="edit-user">Alta de usuario</button></div>
-      <div class="field"><input type="search" placeholder="Buscar por nombre, email o teléfono…" data-filter="users"></div>
+      <div class="field"><input type="search" aria-label="Buscar usuarios" placeholder="Buscar por nombre, email o teléfono…" data-filter="users"></div>
       <div class="table-wrap"><table><thead><tr><th>Nombre</th><th>Plan</th><th>Horas fijas</th><th>Bonos</th><th>Estado</th><th></th></tr></thead><tbody>
       ${list.map(u => {
         const bonos = S.userBonos.filter(b => b.userId === u.id && b.remaining > 0 && (!b.expiresAt || b.expiresAt >= todayISO()));
@@ -624,7 +629,7 @@ const VIEWS = {
           ${field('Cierra a las (h)', `<input name="closeHour" type="number" min="1" max="24" required value="${st.closeHour}">`)}
           ${field('Antelación mínima para cancelar (h)', `<input name="cancelHours" type="number" min="0" max="72" required value="${st.cancelHours}">`)}
         </div>
-        <label>Días de apertura</label><div class="row">${DAYS.map((d, i) => `<label class="check"><input type="checkbox" name="openDays" value="${i + 1}" ${st.openDays.includes(i + 1) ? 'checked' : ''}>${d}</label>`).join('')}</div>
+        <fieldset class="group"><legend>Días de apertura</legend><div class="row">${DAYS.map((d, i) => `<label class="check"><input type="checkbox" name="openDays" value="${i + 1}" ${st.openDays.includes(i + 1) ? 'checked' : ''}>${d}</label>`).join('')}</div></fieldset>
         <label class="check" style="margin-top:1rem"><input type="checkbox" name="onlinePayments" ${st.onlinePayments ? 'checked' : ''}> Activar pago online con tarjeta (Stripe)</label>
         <p class="small muted">Actívalo solo cuando Stripe esté configurado (ver README). Si no, los clientes verán un error al pagar.</p>
         <div class="actions"><button class="btn">Guardar ajustes</button></div>
@@ -794,10 +799,10 @@ function modalUser(id) {
         ${field('Tipo', `<select name="role">${options([['cliente', 'Cliente'], ['admin', 'Administración']], u.role)}</select>`)}
         ${field('Plan', `<select name="planId">${options(S.plans.map(p => [p.id, `${p.name} · ${weeklyLabel(p)}${p.individual ? ' · personal' : ''}`]), u.planId, { empty: 'Sin plan (solo bonos)' })}</select>`)}
       </div>
-      ${id ? '' : '<p class="small muted">Dale al cliente su email y esta contraseña; podrá cambiarla desde la app pulsando su nombre.</p>'}
+      ${id ? '' : '<p class="small muted">Dale al cliente su email y esta contraseña; podrá cambiarla desde la app, en «Mi cuenta» (arriba a la derecha).</p>'}
       <label class="check"><input type="checkbox" name="active" ${u.active ? 'checked' : ''}> Usuario activo (si lo desmarcas no podrá entrar ni reservar)</label>
-      <div class="field" style="margin-top:.75rem"><label>Horas fijas (se le reservan automáticamente cada semana)</label>
-        ${slots.length ? `<div class="checks">${checks}</div>` : '<p class="muted small">Crea primero el horario semanal.</p>'}</div>
+      <fieldset class="group field" style="margin-top:.75rem"><legend>Horas fijas (se le reservan automáticamente cada semana)</legend>
+        ${slots.length ? `<div class="checks">${checks}</div>` : '<p class="muted small">Crea primero el horario semanal.</p>'}</fieldset>
       ${field('Notas internas', `<textarea name="notes">${esc(u.notes)}</textarea>`)}
       <div class="actions">${id && id !== authUser.id ? `<button type="button" class="btn danger" data-act="delete-user" data-id="${id}">Eliminar usuario</button>` : ''}<button class="btn">Guardar</button></div>
     </form>
@@ -806,7 +811,7 @@ function modalUser(id) {
         ${b.paid ? '<span class="badge ok">Pagado</span>' : '<span class="badge warn">Pendiente</span>'}
         <button class="btn ghost sm" data-act="delete-userbono" data-id="${b.id}" data-user="${id}">Quitar</button></li>`).join('') || '<li class="muted">Sin bonos.</li>'}</ul>
       ${S.bonoTypes.length ? `<form data-form="sell-bono" data-id="${id}" class="row" style="margin-top:.5rem">
-        <select name="bonoTypeId" style="flex:1;min-width:180px">${options(S.bonoTypes.map(t => [t.id, `${t.name} · ${money(t.price)}`]), '')}</select>
+        <select name="bonoTypeId" aria-label="Tipo de bono" style="flex:1;min-width:180px">${options(S.bonoTypes.map(t => [t.id, `${t.name} · ${money(t.price)}`]), '')}</select>
         <label class="check"><input type="checkbox" name="paid" checked> Pagado</label><button class="btn sm">Añadir bono</button></form>` : '<p class="small muted">Crea antes algún tipo de bono en la sección Bonos.</p>'}` : ''}`);
 }
 

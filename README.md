@@ -56,11 +56,11 @@ Prueba primero con claves `sk_test_` y la tarjeta 4242 4242 4242 4242. **Las dev
 - **Entreno personal** (planes con esa opción, como Premium) en horas sin clase programada.
 - **Avisos dentro de la app** (la campanita): recordatorio 24 h antes, plaza conseguida desde la lista de espera, sesión cancelada o cerrada, cambio de horario, bono nuevo y pago recibido.
 - **Comprar bonos** y **pagar citas** online (si está activado).
-- **Cambiar su contraseña** pulsando su nombre.
+- **Cambiar su contraseña** en *Mi cuenta* (su nombre arriba a la derecha; en el móvil, el icono de la persona).
 
 ## Instalar la app (móvil y PC)
 La app se puede instalar como una «app web» (PWA), sin pasar por la App Store ni Google Play:
-- **Android y PC (Chrome o Edge):** en *Inicio* aparece el aviso «Instala la app de NF» con el botón **Instalar**. También está en *Mi cuenta* (pulsando tu nombre).
+- **Android y PC (Chrome o Edge):** en *Inicio* aparece el aviso «Instala la app de NF» con el botón **Instalar**. También está en *Mi cuenta* (tu nombre arriba a la derecha; en el móvil, el icono de la persona).
 - **iPhone/iPad:** solo desde **Safari**: botón *Compartir* → «Añadir a pantalla de inicio». La app muestra estos pasos al pulsar «Cómo instalar».
 
 Necesita internet para reservar y se actualiza sola. Archivos: `manifest.webmanifest`, `sw.js` (primero intenta la red; la copia guardada solo se usa sin conexión y nunca guarda datos de Supabase) e iconos en `assets/`.
