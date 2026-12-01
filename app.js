@@ -141,7 +141,7 @@ async function act(work, okMsg) {
 async function withBonoConfirm(call) {
   try { return await call(false); } catch (e) {
     if (e?.message !== 'NEEDS_BONO') throw e;
-    if (!confirm('Ya has usado las sesiones de tu plan esa semana. ¿Quieres gastar 1 uso de tu bono de sesiones?')) return false;
+    if (!await ask('Ya has usado las sesiones de tu plan esa semana. ¿Quieres gastar 1 uso de tu bono de sesiones?', { ok: 'Gastar 1 uso del bono', cancel: 'No reservar' })) return false;
     return await call(true);
   }
 }
@@ -261,8 +261,46 @@ function field(label, input, cls = '') {
   return `<div class="field ${cls}"><label for="${id}">${esc(label)}</label>${input.replace(/^<(input|select|textarea)\b/, `<$1 id="${id}"`)}</div>`;
 }
 function modalHead(title) { return `<div class="modal-head"><h2>${esc(title)}</h2><button class="x" type="button" data-act="close-modal" aria-label="Cerrar">×</button></div>`; }
-function openModal(html) { const d = $('#modal'); $('.modal-body', d).innerHTML = html; if (!d.open) d.showModal(); }
+function openModal(html) {
+  const d = $('#modal');
+  if (!d.open) modalOpener = focusKey(document.activeElement);
+  $('.modal-body', d).innerHTML = html; enhanceClickables(d);
+  if (!d.open) d.showModal();
+}
 function closeModal() { const d = $('#modal'); if (d.open) d.close(); }
+
+/** Confirmación propia (sustituye a confirm()): cada botón dice lo que hace y Escape no hace nada.
+ *  Devuelve true (ok), 'extra' (tercera opción) o false (volver / Escape). */
+function ask(message, { ok = 'Aceptar', cancel = 'Volver', danger = false, extra = null } = {}) {
+  const d = $('#ask');
+  d.innerHTML = `<form method="dialog" class="modal-body"><p id="ask-msg">${esc(message)}</p><div class="actions">
+    <button value="no" class="btn ghost" autofocus>${esc(cancel)}</button>
+    ${extra ? `<button value="extra" class="btn ghost">${esc(extra)}</button>` : ''}
+    <button value="ok" class="btn ${danger ? 'danger' : ''}">${esc(ok)}</button></div></form>`;
+  d.returnValue = '';
+  return new Promise(res => {
+    d.addEventListener('close', () => res(d.returnValue === 'ok' ? true : d.returnValue === 'extra' ? 'extra' : false), { once: true });
+    d.showModal();
+  });
+}
+
+/** Lo que se abre al pulsar sin ser un botón (tarjetas de sesión, filas): alcanzable con el tabulador y Enter. */
+function enhanceClickables(root) {
+  root.querySelectorAll('[data-act]:not(button):not(a):not(input):not(select):not(textarea)').forEach(el => {
+    el.tabIndex = 0; el.setAttribute('role', 'button');
+  });
+}
+
+/** Identifica un elemento para volver a enfocarlo después de repintar la pantalla. */
+let modalOpener = null;
+function focusKey(el) {
+  if (!el || el === document.body || !$('#app')?.contains(el)) return null;
+  const d = el.dataset || {};
+  if (d.act) return ['act', 'id', 'view', 'd', 'v', 'f', 'time', 'kind'].filter(k => d[k] !== undefined).map(k => `[data-${k}="${CSS.escape(d[k])}"]`).join('');
+  if (d.filter) return `[data-filter="${CSS.escape(d.filter)}"]`;
+  if (el.name) return `[name="${CSS.escape(el.name)}"]`;
+  return null;
+}
 function weekNav() {
   const f = s => fromISO(s).toLocaleDateString('es-ES', { day: 'numeric', month: 'short' });
   return `<div class="weeknav">
@@ -367,6 +405,14 @@ function navClient() {
 }
 
 function render() {
+  // Repintar no debe mandar al usuario al principio de la página: se vuelve a enfocar lo que tenía enfocado.
+  const key = focusKey(document.activeElement);
+  paint();
+  enhanceClickables($('#app'));
+  if (key && !$('#modal').open && !$('#ask').open) $('#app').querySelector(key)?.focus({ preventScroll: true });
+}
+
+function paint() {
   if (!authUser) return renderAuth();
   if (ui.noAccess) return renderNoAccess();
   if (!ui.ready) { $('#app').innerHTML = '<div class="loading"><img src="assets/logo.png" alt="">Cargando</div>'; return; }
@@ -972,8 +1018,9 @@ const ACTIONS = {
   /* cliente */
   book: d => act(() => withBonoConfirm(useBono => rpc('book_session', { p_session: d.id, p_use_bono: useBono })),
     r => r === 'bono' ? 'Reservado con tu bono' : 'Reservado'),
-  release: d => {
-    if (!confirm(d.fixed ? '¿Desbloquear esta hora fija? La plaza quedará libre para otra persona y recuperas esa sesión para otro día de la semana.' : '¿Cancelar esta reserva?')) return;
+  release: async d => {
+    if (!await ask(d.fixed ? '¿Desbloquear esta hora fija? La plaza quedará libre para otra persona y recuperas esa sesión para otro día de la semana.' : '¿Cancelar esta reserva?',
+      d.fixed ? { ok: 'Desbloquear', cancel: 'Mantenerla' } : { ok: 'Cancelar reserva', cancel: 'Mantener reserva' })) return;
     act(() => rpc('release_booking', { p_booking: d.id }), d.fixed ? 'Hora desbloqueada' : 'Reserva cancelada');
   },
   'join-wait': d => act(() => rpc('join_waitlist', { p_session: d.id }), 'Estás en la lista de espera. Si se libera plaza te apuntamos y te avisamos.'),
@@ -981,8 +1028,8 @@ const ACTIONS = {
   'svc-pick': d => { ui.svcId = d.id; render(); },
   'svc-slot': d => modalApptConfirm(d.time),
   'personal-slot': d => modalPersonal(d.time),
-  'appt-cancel': d => {
-    if (!confirm('¿Cancelar esta cita?')) return;
+  'appt-cancel': async d => {
+    if (!await ask('¿Cancelar esta cita?', { ok: 'Cancelar cita', cancel: 'Mantener cita' })) return;
     act(() => rpc('cancel_appointment', { p_id: d.id }), 'Cita cancelada');
   },
   pay: d => act(async () => {
@@ -994,62 +1041,62 @@ const ACTIONS = {
   /* administración */
   'edit-session': d => modalSession(d.id),
   'new-session': () => modalSession(null),
-  'delete-session': d => {
+  'delete-session': async d => {
     const s = byId(S.sessions, d.id);
-    if (!confirm(`¿Eliminar esta sesión?${s?.taken ? ` Tiene ${s.taken} reserva(s): se anularán y se avisará a los clientes.` : ''}`)) return;
+    if (!await ask(`¿Eliminar esta sesión?${s?.taken ? ` Tiene ${s.taken} reserva(s): se anularán y se avisará a los clientes.` : ''}`, { ok: 'Eliminar sesión', danger: true })) return;
     closeModal(); act(async () => must(await sb.from('sessions').delete().eq('id', d.id)), 'Sesión eliminada');
   },
-  'admin-release': d => {
+  'admin-release': async d => {
     const b = byId(S.bookings, d.id);
-    if (!confirm(`¿Quitar a ${userName(b?.userId)} de esta sesión? Recibirá un aviso.`)) return;
+    if (!await ask(`¿Quitar a ${userName(b?.userId)} de esta sesión? Recibirá un aviso.`, { ok: 'Quitar de la sesión', danger: true })) return;
     act(async () => { await rpc('release_booking', { p_booking: d.id }); }).then(() => byId(S.sessions, d.session) ? modalSession(d.session) : closeModal());
   },
   'edit-template': d => modalTemplate(d.id),
-  'delete-template': d => {
+  'delete-template': async d => {
     const t = byId(S.templates, d.id);
-    if (!confirm(`¿Eliminar ${t.title} de los ${DAYS[t.weekday - 1].toLowerCase()} a las ${t.time}? Se borrarán sus sesiones futuras y se avisará a quien tenga reserva.`)) return;
+    if (!await ask(`¿Eliminar ${t.title} de los ${DAYS[t.weekday - 1].toLowerCase()} a las ${t.time}? Se borrarán sus sesiones futuras y se avisará a quien tenga reserva.`, { ok: 'Eliminar clase', danger: true })) return;
     closeModal(); act(() => rpc('admin_delete_template', { p_id: d.id }), 'Clase eliminada del horario');
   },
   'edit-user': d => modalUser(d.id),
-  'delete-user': d => {
+  'delete-user': async d => {
     const u = byId(S.users, d.id);
-    if (!confirm(`¿Eliminar a ${u.name} y TODO su historial? Si solo quieres darle de baja, desmarca "Usuario activo".`)) return;
+    if (!await ask(`¿Eliminar a ${u.name} y TODO su historial? Si solo quieres darle de baja, desmarca "Usuario activo".`, { ok: 'Eliminar usuario', danger: true })) return;
     closeModal(); act(() => fn('admin-users', { action: 'delete', userId: d.id }), 'Usuario eliminado');
   },
-  'delete-userbono': d => {
-    if (!confirm('¿Quitar este bono al cliente?')) return;
+  'delete-userbono': async d => {
+    if (!await ask('¿Quitar este bono al cliente?', { ok: 'Quitar bono', danger: true })) return;
     act(async () => must(await sb.from('user_bonos').delete().eq('id', d.id))).then(() => modalUser(d.user));
   },
   'edit-monitor': d => modalMonitor(d.id),
-  'delete-monitor': d => {
-    if (!confirm('¿Eliminar este monitor? Sus clases quedarán "sin monitor".')) return;
+  'delete-monitor': async d => {
+    if (!await ask('¿Eliminar este monitor? Sus clases quedarán "sin monitor".', { ok: 'Eliminar monitor', danger: true })) return;
     closeModal(); act(async () => must(await sb.from('monitors').delete().eq('id', d.id)));
   },
   'appt-filter': d => { ui.apptFilter = d.f; render(); },
   'appt-paid': d => act(async () => must(await sb.from('appointments').update({ paid: true }).eq('id', d.id)), 'Marcada como cobrada'),
   'admin-new-appt': () => modalAdminAppt(),
   'edit-bonotype': d => modalBonoType(d.id),
-  'delete-bonotype': d => {
-    if (!confirm('¿Eliminar este tipo de bono? Los ya vendidos se mantienen.')) return;
+  'delete-bonotype': async d => {
+    if (!await ask('¿Eliminar este tipo de bono? Los ya vendidos se mantienen.', { ok: 'Eliminar tipo de bono', danger: true })) return;
     closeModal(); act(async () => must(await sb.from('bono_types').delete().eq('id', d.id)));
   },
   'bono-paid': d => act(async () => must(await sb.from('user_bonos').update({ paid: true }).eq('id', d.id)), 'Bono cobrado'),
   'edit-news': d => modalNews(d.id),
-  'delete-news': d => {
-    if (!confirm('¿Eliminar esta noticia?')) return;
+  'delete-news': async d => {
+    if (!await ask('¿Eliminar esta noticia?', { ok: 'Eliminar noticia', danger: true })) return;
     closeModal(); act(async () => must(await sb.from('news').delete().eq('id', d.id)));
   },
   'edit-plan': d => modalPlan(d.id),
-  'delete-plan': d => {
+  'delete-plan': async d => {
     const n = S.users.filter(u => u.planId === d.id).length;
     if (n) return toast(`No se puede eliminar: ${n} usuario(s) tienen este plan.`, 'error');
-    if (!confirm('¿Eliminar este plan?')) return;
+    if (!await ask('¿Eliminar este plan?', { ok: 'Eliminar plan', danger: true })) return;
     closeModal(); act(async () => must(await sb.from('plans').delete().eq('id', d.id)));
   },
   'edit-service': d => modalService(d.id),
-  'delete-service': d => {
+  'delete-service': async d => {
     if (S.appointments.some(a => a.serviceId === d.id && a.status === 'confirmada' && a.date >= todayISO())) return toast('Tiene citas próximas: cancélalas antes.', 'error');
-    if (!confirm('¿Eliminar este servicio?')) return;
+    if (!await ask('¿Eliminar este servicio?', { ok: 'Eliminar servicio', danger: true })) return;
     closeModal(); act(async () => must(await sb.from('services').delete().eq('id', d.id)));
   },
 };
@@ -1083,12 +1130,12 @@ const FORMS = {
     closeModal(); toast('Contraseña cambiada');
   },
 
-  session(fd, f) {
+  async session(fd, f) {
     const id = f.dataset.id;
     const s = byId(S.sessions, id);
     const row = { title: fd.get('title').trim(), date: fd.get('date'), time: fd.get('time'), duration: num(fd.get('duration'), 60), monitor_id: fd.get('monitorId') || null };
     if (!s || s.kind === 'grupo') { row.capacity = num(fd.get('capacity'), 1); row.status = fd.get('status'); }
-    if (s && row.status === 'cerrada' && s.status !== 'cerrada' && s.taken && !confirm(`Al cerrarla se anulan ${s.taken} reserva(s) y se avisa a esos clientes. ¿Continuar?`)) return;
+    if (s && row.status === 'cerrada' && s.status !== 'cerrada' && s.taken && !await ask(`Al cerrarla se anulan ${s.taken} reserva(s) y se avisa a esos clientes.`, { ok: 'Cerrar y avisar', danger: true })) return;
     return act(async () => {
       if (s) must(await sb.from('sessions').update(row).eq('id', id));
       else must(await sb.from('sessions').insert({ ...row, kind: 'grupo' }));
@@ -1099,10 +1146,13 @@ const FORMS = {
     return act(async () => {
       try { return await rpc('book_session', { p_session: sid, p_user: uid }); } catch (e) {
         if (e?.message === 'NEEDS_BONO') {
-          if (confirm(`${userName(uid)} ya ha usado su plan esa semana pero tiene bono. ¿Gastar 1 uso del bono?\n(Cancelar = apuntarle igualmente sin gastar bono)`)) return rpc('book_session', { p_session: sid, p_user: uid, p_use_bono: true });
-          return rpc('book_session', { p_session: sid, p_user: uid, p_force: true });
+          // Antes: «Cancelar» apuntaba igualmente sin gastar bono. Ahora cada opción dice lo que hace y Escape no apunta.
+          const r = await ask(`${userName(uid)} ya ha usado su plan esa semana, pero tiene bono.`, { ok: 'Gastar 1 uso del bono', extra: 'Apuntar sin gastar bono', cancel: 'No apuntarle' });
+          if (r === true) return rpc('book_session', { p_session: sid, p_user: uid, p_use_bono: true });
+          if (r === 'extra') return rpc('book_session', { p_session: sid, p_user: uid, p_force: true });
+          return false;
         }
-        if (/sesiones del plan/.test(e?.message) && confirm(`${userName(uid)}: ${e.message}. ¿Apuntarle igualmente?`)) return rpc('book_session', { p_session: sid, p_user: uid, p_force: true });
+        if (/sesiones del plan/.test(e?.message)) return await ask(`${userName(uid)}: ${e.message}.`, { ok: 'Apuntarle igualmente', cancel: 'No apuntarle' }) ? rpc('book_session', { p_session: sid, p_user: uid, p_force: true }) : false;
         throw e;
       }
     }, 'Cliente apuntado').then(() => byId(S.sessions, sid) && modalSession(sid));
@@ -1214,6 +1264,19 @@ document.addEventListener('click', e => {
   if (!el || el.disabled || (busy && el.dataset.act !== 'close-modal')) return;
   const f = ACTIONS[el.dataset.act];
   if (f) { e.preventDefault(); f(el.dataset, el); }
+});
+// Enter o Espacio sobre una tarjeta clicable (role="button") hace lo mismo que pulsarla
+document.addEventListener('keydown', e => {
+  if (e.key !== 'Enter' && e.key !== ' ') return;
+  const el = e.target;
+  if (el?.getAttribute?.('role') !== 'button' || !el.dataset?.act) return;
+  e.preventDefault(); el.click();
+});
+// Al cerrar una ficha, el foco vuelve a lo que la abrió (no al principio de la página)
+$('#modal').addEventListener('close', () => {
+  const el = modalOpener && $('#app').querySelector(modalOpener);
+  modalOpener = null;
+  if (el) el.focus({ preventScroll: true });
 });
 document.addEventListener('submit', async e => {
   const f = e.target.closest('form[data-form]');
