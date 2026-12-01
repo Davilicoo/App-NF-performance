@@ -37,6 +37,8 @@ Prueba primero con claves `sk_test_` y la tarjeta 4242 4242 4242 4242. **Las dev
 ## Qué hace
 
 ### Administración
+En el móvil: barra inferior **Panel · Horario · Clientes · Citas · Más** (*Más* abre Monitores, Bonos, Noticias, Ajustes y Mi cuenta).
+
 | Sección | Qué permite |
 |---|---|
 | **Panel** | Las sesiones y citas de hoy, lo pendiente de cobro y los primeros pasos si falta configurar algo. |
@@ -49,6 +51,8 @@ Prueba primero con claves `sk_test_` y la tarjeta 4242 4242 4242 4242. **Las dev
 | **Ajustes** | Horario del centro, antelación para cancelar, planes, servicios y precios, y la activación del pago online. |
 
 ### Clientes
+En el móvil, el menú es una barra inferior con cinco botones: **Inicio · Reservar · Citas · Mi agenda · Perfil** (en *Perfil* están los bonos, las noticias, los avisos, la contraseña y cerrar sesión). En el ordenador, pestañas arriba.
+
 - **Reservar** respetando el cupo semanal; si se pasan, pueden gastar un bono de sesiones.
 - **Lista de espera**: si una clase está completa, se apuntan. Cuando se libera una plaza, el servidor **apunta automáticamente** al primero de la lista (si le quedan sesiones en el plan) y le avisa.
 - **Horas fijas**: se reservan solas cada semana. Se pueden **desbloquear** (la plaza pasa a la lista de espera o queda libre) y volver a bloquear.
@@ -56,11 +60,11 @@ Prueba primero con claves `sk_test_` y la tarjeta 4242 4242 4242 4242. **Las dev
 - **Entreno personal** (planes con esa opción, como Premium) en horas sin clase programada.
 - **Avisos dentro de la app** (la campanita): recordatorio 24 h antes, plaza conseguida desde la lista de espera, sesión cancelada o cerrada, cambio de horario, bono nuevo y pago recibido.
 - **Comprar bonos** y **pagar citas** online (si está activado).
-- **Cambiar su contraseña** en *Mi cuenta* (su nombre arriba a la derecha; en el móvil, el icono de la persona).
+- **Cambiar su contraseña**: en el móvil, en *Perfil* (barra inferior); en el ordenador, en *Mi cuenta* (su nombre arriba a la derecha).
 
 ## Instalar la app (móvil y PC)
 La app se puede instalar como una «app web» (PWA), sin pasar por la App Store ni Google Play:
-- **Android y PC (Chrome o Edge):** en *Inicio* aparece el aviso «Instala la app de NF» con el botón **Instalar**. También está en *Mi cuenta* (tu nombre arriba a la derecha; en el móvil, el icono de la persona).
+- **Android y PC (Chrome o Edge):** en *Inicio* aparece el aviso «Instala la app de NF» con el botón **Instalar**. También está en *Perfil* (móvil) o en *Mi cuenta* (ordenador).
 - **iPhone/iPad:** solo desde **Safari**: botón *Compartir* → «Añadir a pantalla de inicio». La app muestra estos pasos al pulsar «Cómo instalar».
 
 Necesita internet para reservar y se actualiza sola. Archivos: `manifest.webmanifest`, `sw.js` (primero intenta la red; la copia guardada solo se usa sin conexión y nunca guarda datos de Supabase) e iconos en `assets/`.

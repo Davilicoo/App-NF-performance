@@ -68,8 +68,39 @@ let S = {
 };
 const ui = {
   view: null, week: mondayOf(todayISO()), svcId: null, svcDate: todayISO(), personalDate: todayISO(),
-  apptFilter: 'proximas', auth: 'login', hasAdmin: true, ready: false, noAccess: false,
+  apptFilter: 'proximas', auth: 'login', hasAdmin: true, ready: false, noAccess: false, bookDay: null,
 };
+
+/* Móvil: menú en una barra inferior (más cómodo con una mano). Ordenador: pestañas arriba. */
+const MOBILE = matchMedia('(max-width: 760px)');
+const isMobile = () => MOBILE.matches;
+const TYPING = 'input:not([type=checkbox]):not([type=radio]):not([type=button]), select, textarea';
+MOBILE.addEventListener?.('change', () => { if (ui.ready) render(); });
+
+const ICONS = {
+  home: '<path d="M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/>',
+  book: '<rect x="3" y="5" width="18" height="16" rx="2"/><path d="M16 3v4M8 3v4M3 10h18M12 13.5v5M9.5 16h5"/>',
+  leaf: '<path d="M11 20A7 7 0 0 1 9.8 6.1C15.5 5 17 4.48 19 2c1 2 2 4.18 2 8 0 5.5-4.78 10-10 10Z"/><path d="M2 21c0-3 1.85-5.36 5.08-6"/>',
+  agenda: '<rect x="5" y="4" width="14" height="17" rx="2"/><path d="M9 2h6v4H9z"/><path d="m9 13 2 2 4-4"/>',
+  user: '<circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/>',
+  panel: '<rect x="3" y="3" width="7" height="9" rx="1.5"/><rect x="14" y="3" width="7" height="5" rx="1.5"/><rect x="14" y="12" width="7" height="9" rx="1.5"/><rect x="3" y="16" width="7" height="5" rx="1.5"/>',
+  cal: '<rect x="3" y="5" width="18" height="16" rx="2"/><path d="M16 3v4M8 3v4M3 10h18"/>',
+  users: '<circle cx="9" cy="8" r="4"/><path d="M2 21a7 7 0 0 1 14 0"/><path d="M16 3.5a4 4 0 0 1 0 7.5"/><path d="M22 21a7 7 0 0 0-4.5-6.5"/>',
+  dots: '<circle cx="5" cy="12" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="19" cy="12" r="1.6"/>',
+  bell: '<path d="M6 8a6 6 0 1 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/>',
+  card: '<rect x="2" y="6" width="20" height="12" rx="2"/><path d="M2 10h20M6 14h4"/>',
+  news: '<path d="M4 22h14a2 2 0 0 0 2-2V4a2 2 0 0 0-2-2H8a2 2 0 0 0-2 2v16a2 2 0 0 1-2 2Zm0 0a2 2 0 0 1-2-2v-9c0-1.1.9-2 2-2h2"/><path d="M18 14h-8M15 18h-5M10 6h8v4h-8z"/>',
+  lock: '<rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/>',
+  phone: '<rect x="6" y="2" width="12" height="20" rx="2"/><path d="M12 8v6M9.5 11.5 12 14l2.5-2.5"/>',
+  gear: '<circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M4.9 4.9 7 7M17 17l2.1 2.1M2 12h3M19 12h3M4.9 19.1 7 17M17 7l2.1-2.1"/>',
+  coach: '<circle cx="10" cy="8" r="4"/><path d="M3 21a7 7 0 0 1 14 0"/><path d="m16 11 2 2 4-4"/>',
+  chevron: '<path d="m9 18 6-6-6-6"/>',
+  back: '<path d="m15 18-6-6 6-6"/>',
+  arrow: '<path d="M5 12h14"/><path d="m13 6 6 6-6 6"/>',
+  plus: '<path d="M12 5v14M5 12h14"/>',
+  logout: '<path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><path d="m16 17 5-5-5-5"/><path d="M21 12H9"/>',
+};
+const icon = n => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[n]}</svg>`;
 
 /** Carga desde el servidor todo lo que el usuario puede ver (las reglas RLS filtran lo ajeno). */
 async function refresh() {
@@ -261,8 +292,9 @@ function field(label, input, cls = '') {
   return `<div class="field ${cls}"><label for="${id}">${esc(label)}</label>${input.replace(/^<(input|select|textarea)\b/, `<$1 id="${id}"`)}</div>`;
 }
 function modalHead(title) { return `<div class="modal-head"><h2>${esc(title)}</h2><button class="x" type="button" data-act="close-modal" aria-label="Cerrar">×</button></div>`; }
-function openModal(html) {
+function openModal(html, cls = '') {
   const d = $('#modal');
+  d.className = cls;
   if (!d.open) modalOpener = focusKey(document.activeElement);
   $('.modal-body', d).innerHTML = html; enhanceClickables(d);
   if (!d.open) d.showModal();
@@ -395,13 +427,37 @@ function renderNoAccess() {
 /* =========================================================================
  * VISTAS
  * ========================================================================= */
-const NAV_ADMIN = [['admin-home', 'Panel'], ['admin-schedule', 'Horario'], ['admin-users', 'Usuarios'], ['admin-monitors', 'Monitores'],
+const NAV_ADMIN = [['admin-home', 'Panel'], ['admin-schedule', 'Horario'], ['admin-users', 'Clientes'], ['admin-monitors', 'Monitores'],
   ['admin-appointments', 'Citas'], ['admin-bonos', 'Bonos'], ['admin-news', 'Noticias'], ['admin-settings', 'Ajustes']];
 function navClient() {
-  const nav = [['home', 'Inicio'], ['book', 'Reservar'], ['mine', 'Mis reservas'], ['services', 'Quiromasaje y presoterapia']];
+  const nav = [['home', 'Inicio'], ['book', 'Reservar'], ['services', 'Citas'], ['mine', 'Mi agenda']];
   if (planOf(me())?.individual) nav.push(['personal', 'Entreno personal']);
   nav.push(['bonos', 'Mis bonos'], ['news', 'Noticias']);
   return nav;
+}
+
+// Barra inferior del móvil: 5 botones como máximo. Lo que no cabe va en Perfil (clientes) o en «Más» (administración).
+const BAR_CLIENT = [['home', 'Inicio', 'home'], ['book', 'Reservar', 'book'], ['services', 'Citas', 'leaf'], ['mine', 'Mi agenda', 'agenda'], ['profile', 'Perfil', 'user']];
+const BAR_ADMIN = [['admin-home', 'Panel', 'panel'], ['admin-schedule', 'Horario', 'cal'], ['admin-users', 'Clientes', 'users'], ['admin-appointments', 'Citas', 'leaf'], ['more', 'Más', 'dots']];
+// Botón de la barra que se ilumina en cada pantalla
+const BAR_OWNER = { personal: 'profile', bonos: 'profile', news: 'profile', 'admin-template': 'admin-schedule',
+  'admin-monitors': 'more', 'admin-bonos': 'more', 'admin-news': 'more', 'admin-settings': 'more' };
+function bottomBar(admin) {
+  const cur = BAR_OWNER[ui.view] || ui.view;
+  return `<nav class="bottom-nav" aria-label="Menú principal">${(admin ? BAR_ADMIN : BAR_CLIENT).map(([id, label, ic]) =>
+    `<button class="bn" ${id === 'more' ? 'data-act="more"' : `data-act="nav" data-view="${id}"`} ${id === cur ? 'aria-current="page"' : ''}><span class="bn-ic">${icon(ic)}</span><span>${label}</span></button>`).join('')}</nav>`;
+}
+/** En el móvil, las pantallas que cuelgan de Perfil o de «Más» llevan un botón para volver. */
+function backLink() {
+  if (!isMobile()) return '';
+  if (['bonos', 'news', 'personal'].includes(ui.view)) return `<button class="back" data-act="nav" data-view="profile">${icon('back')}Perfil</button>`;
+  if (['admin-monitors', 'admin-bonos', 'admin-news', 'admin-settings'].includes(ui.view)) return `<button class="back" data-act="more">${icon('back')}Más secciones</button>`;
+  return '';
+}
+/** Campanita de avisos dentro de la pantalla (en el móvil no hay cabecera). */
+function bellInline() {
+  const n = unread();
+  return `<button class="bell-m m-only" data-act="notifs" aria-label="Avisos${n ? `: ${n} sin leer` : ''}">${icon('bell')}${n ? `<b>${n}</b>` : ''}</button>`;
 }
 
 function render() {
@@ -410,6 +466,7 @@ function render() {
   paint();
   enhanceClickables($('#app'));
   if (key && !$('#modal').open && !$('#ask').open) $('#app').querySelector(key)?.focus({ preventScroll: true });
+  syncTyping();
 }
 
 function paint() {
@@ -418,7 +475,7 @@ function paint() {
   if (!ui.ready) { $('#app').innerHTML = '<div class="loading"><img src="assets/logo.png" alt="">Cargando</div>'; return; }
   const u = me();
   const nav = u.role === 'admin' ? NAV_ADMIN : navClient();
-  const hidden = u.role === 'admin' ? ['admin-template'] : [];
+  const hidden = u.role === 'admin' ? ['admin-template'] : ['profile'];
   if (!nav.some(([id]) => id === ui.view) && !hidden.includes(ui.view)) ui.view = nav[0][0];
   const n = unread();
   $('#app').innerHTML = `
@@ -433,36 +490,41 @@ function paint() {
       </div>
       <nav class="tabs">${nav.map(([id, l]) => `<button class="tab" data-act="nav" data-view="${id}" ${id === ui.view || (id === 'admin-schedule' && ui.view === 'admin-template') ? 'aria-current="page"' : ''}>${esc(l)}</button>`).join('')}</nav>
     </header>
-    <main>${VIEWS[ui.view]()}</main>`;
+    <main>${backLink()}${VIEWS[ui.view]()}</main>
+    ${bottomBar(u.role === 'admin')}`;
 }
 
 const VIEWS = {
   /* ---------------- CLIENTE ---------------- */
   home() {
     const u = me(); const p = planOf(u);
-    const used = weekUsed(u.id, mondayOf(todayISO()));
-    const upcoming = myUpcoming(u).slice(0, 4);
-    const bonos = S.userBonos.filter(b => b.userId === u.id && b.remaining > 0 && (!b.expiresAt || b.expiresAt >= todayISO()));
-    const pct = p?.weekly ? Math.min(100, used / p.weekly * 100) : 0;
+    const today = todayISO();
+    const used = weekUsed(u.id, mondayOf(today));
+    const upcoming = myUpcoming(u).slice(0, 3);
+    const bonos = S.userBonos.filter(b => b.userId === u.id && b.remaining > 0 && (!b.expiresAt || b.expiresAt >= today));
+    const left = p?.weekly ? Math.max(0, p.weekly - used) : 0;
     const notes = S.notifications.filter(x => !x.readAt).slice(0, 3);
-    return `${installBanner()}<div class="hello"><h1><small>${esc(S.settings.centerName)}</small>Hola, ${esc(u.name.split(' ')[0])}</h1></div>
+    const tile = (view, ic, label) => `<button class="tile" data-act="nav" data-view="${view}"><span class="tile-ic">${icon(ic)}</span><span>${label}</span></button>`;
+    return `${installBanner()}<div class="hello"><div><p class="eyebrow">${esc(fmtLong(today))}</p><h1>Hola, ${esc(u.name.split(' ')[0])}</h1></div>${bellInline()}</div>
     ${notes.length ? `<div class="card" style="margin-bottom:1rem;border-color:var(--brand)"><div class="row spread"><h2 class="h3" style="margin:0">Avisos nuevos</h2><button class="linkbtn small" data-act="notifs">Ver todos</button></div>
       <ul class="list">${notes.map(x => `<li><span class="grow"><b>${esc(x.title)}</b><br><span class="small">${esc(x.body)}</span></span></li>`).join('')}</ul></div>` : ''}
     <div class="grid">
-      <div class="card">
-        <div class="row spread"><h2 class="h3" style="margin:0">Tu plan</h2>${planChip(p)}</div>
-        <p class="muted small" style="margin:.4rem 0">${esc(weeklyLabel(p))}${p?.individual ? ' · incluye entreno personal' : ''}</p>
-        ${p?.weekly ? `<b>${used} de ${p.weekly}</b> sesiones usadas esta semana<div class="bar"><i style="width:${pct}%"></i></div>` : p ? `<b>${used}</b> sesiones esta semana` : '<p class="small">Pide en recepción que te asignen un plan o un bono.</p>'}
-        ${u.fixedSlots.length ? `<p class="small" style="margin-top:.75rem"><b>Horas fijas:</b> ${u.fixedSlots.map(f => `${DAYS_SHORT[f.weekday - 1]} ${f.time}`).join(', ')}</p>` : ''}
-        ${bonos.length ? `<p class="small"><b>Bonos:</b> ${bonos.map(b => `${esc(b.name)} (${b.remaining})`).join(', ')}</p>` : ''}
+      <div class="hero">
+        <div class="row spread"><span class="eyebrow">${p ? `Tu plan · ${esc(p.name)}` : 'Sin plan'}</span><span class="small">Esta semana</span></div>
+        <p class="hero-big">${p?.weekly ? `Te quedan <b>${left} de ${p.weekly}</b> sesiones` : p ? `Sesiones <b>sin límite</b>${used ? ` · llevas ${used}` : ''}` : 'Pide en recepción que te asignen un plan o un bono.'}</p>
+        ${p?.weekly ? `<div class="bar"><i style="width:${left / p.weekly * 100}%"></i></div>` : ''}
+        ${u.fixedSlots.length ? `<p class="small" style="margin:0">Horas fijas: ${u.fixedSlots.map(f => `${DAYS_SHORT[f.weekday - 1]} ${f.time}`).join(', ')}</p>` : ''}
+        ${bonos.length ? `<p class="small" style="margin:0">Bonos: ${bonos.map(b => `${esc(b.name)} (${b.remaining})`).join(', ')}</p>` : ''}
+        <button class="btn gold" data-act="nav" data-view="book">Reservar sesión ${icon('arrow')}</button>
       </div>
       <div class="card">
-        <div class="row spread"><h2 class="h3" style="margin:0">Próximas</h2><button class="linkbtn small" data-act="nav" data-view="mine">Ver todas</button></div>
-        ${upcoming.length ? `<ul class="list">${upcoming.map(x => `<li><span class="grow"><b>${esc(x.title)}</b><br><span class="small muted">${fmtDate(x.date)} · ${x.time}</span></span>${x.badge}</li>`).join('')}</ul>` : '<p class="muted small" style="margin-top:.5rem">No tienes nada reservado.</p>'}
-        <div class="row" style="margin-top:.75rem"><button class="btn sm" data-act="nav" data-view="book">Reservar sesión</button></div>
+        <div class="row spread"><h2 class="h3" style="margin:0">${upcoming.length === 1 ? 'Tu próxima sesión' : 'Tus próximas sesiones'}</h2><button class="linkbtn" data-act="nav" data-view="mine">Ver todas</button></div>
+        ${upcoming.length ? `<ul class="nextlist">${upcoming.map(x => { const d = fromISO(x.date); return `<li class="next"><span class="datebox"><span>${DAYS_SHORT[weekday(x.date) - 1]}</span><b>${d.getDate()}</b></span>
+          <span class="grow"><b>${esc(x.title)}</b><br><span class="small muted">${x.time}${x.extra ? ' · ' + x.extra : ''}</span><br>${x.badge}</span></li>`; }).join('')}</ul>` : '<p class="muted" style="margin:.6rem 0 0">No tienes nada reservado.</p>'}
       </div>
     </div>
-    <div class="section"><div class="section-head"><h2>Mural de noticias</h2></div>${newsList(3)}</div>`;
+    <div class="tiles">${tile('services', 'leaf', 'Pedir cita de masaje o presoterapia')}${tile('bonos', 'card', 'Mis bonos')}${p?.individual ? tile('personal', 'user', 'Entreno personal') : ''}</div>
+    <div class="section"><div class="section-head"><h2>Noticias del centro</h2></div>${newsList(3)}</div>`;
   },
 
   book() {
@@ -471,7 +533,20 @@ const VIEWS = {
     const today = todayISO();
     let html = `<h1>Reservar sesión</h1>${weekNav()}
       <p class="muted small">${p ? `Plan ${esc(p.name)}: ${p.weekly == null ? 'sin límite semanal' : `${used} de ${p.weekly} sesiones usadas esta semana`}.` : 'No tienes plan: necesitas un bono de sesiones.'}
-      Las sesiones <span class="badge free">Gratuita</span> no gastan sesiones. Si una clase está completa, apúntate a la lista de espera: si se libera plaza, te apuntamos y te avisamos.</p><div class="week">`;
+      Las sesiones <span class="badge free">Gratuita</span> no gastan sesiones. Si una clase está completa, apúntate a la lista de espera: si se libera plaza, te apuntamos y te avisamos.</p>`;
+    if (isMobile()) {
+      // Móvil: se elige el día en una fila de 7 botones y se ven solo las clases de ese día
+      const days = [0, 1, 2, 3, 4, 5, 6].map(i => addDays(ui.week, i));
+      if (!days.includes(ui.bookDay)) ui.bookDay = days.includes(today) ? today : days[0];
+      const groupOn = d => S.sessions.filter(s => s.date === d && s.kind === 'grupo').sort((a, b) => a.time.localeCompare(b.time));
+      const list = groupOn(ui.bookDay);
+      return `${html}<div class="daychips" role="group" aria-label="Elige el día">${days.map((d, i) => `<button class="daychip" data-act="book-day" data-d="${d}" aria-pressed="${d === ui.bookDay}" aria-label="${esc(fmtLong(d))}${groupOn(d).length ? ', hay clases' : ', sin clases'}">
+        <span>${DAYS_SHORT[i]}</span><b>${fromISO(d).getDate()}</b><i class="${groupOn(d).length ? 'dot' : ''}"></i></button>`).join('')}</div>
+        <p class="small muted">El punto dorado indica que ese día hay clases.</p>
+        <h2 class="h3 dayhead">${esc(fmtLong(ui.bookDay))}</h2>
+        ${list.map(s => sessionCardClient(s, u)).join('') || '<p class="muted">No hay clases este día.</p>'}`;
+    }
+    html += '<div class="week">';
     for (let i = 0; i < 7; i++) {
       const date = addDays(ui.week, i);
       const list = S.sessions.filter(s => s.date === date && s.kind === 'grupo').sort((a, b) => a.time.localeCompare(b.time));
@@ -488,7 +563,7 @@ const VIEWS = {
     const past = S.bookings.filter(b => b.userId === u.id && b.status === 'confirmada')
       .map(b => byId(S.sessions, b.sessionId)).filter(s => s && startsAt(s.date, s.time) < now)
       .sort((a, b) => (b.date + b.time).localeCompare(a.date + a.time)).slice(0, 10);
-    return `<h1>Mis reservas</h1>
+    return `<h1>Mi agenda</h1>
       <p class="muted small">Tus <b>horas fijas</b> se reservan solas cada semana. Si un día no puedes venir, <b>desbloquéala</b>: la plaza queda libre para otra persona y recuperas esa sesión para usarla otro día de la misma semana.
       ${num(S.settings.cancelHours) ? `Se puede cancelar o desbloquear hasta ${num(S.settings.cancelHours)} h antes.` : ''}</p>
       <div class="card">${items.length ? `<ul class="list">${items.map(x => `<li><span class="grow"><b>${esc(x.title)}</b> ${x.badge}<br><span class="small muted">${fmtLong(x.date)} · ${x.time}${x.extra ? ' · ' + x.extra : ''}</span></span>${x.actions}</li>`).join('')}</ul>` : '<p class="muted">No tienes reservas próximas.</p>'}</div>
@@ -544,6 +619,24 @@ const VIEWS = {
 
   news() { return `<h1>Mural de noticias</h1>${newsList()}`; },
 
+  /** Perfil (móvil): lo que no cabe en la barra inferior. */
+  profile() {
+    const u = me(); const p = planOf(u); const n = unread();
+    const active = S.userBonos.filter(b => b.userId === u.id && b.remaining > 0 && (!b.expiresAt || b.expiresAt >= todayISO()));
+    const row = (attrs, ic, label, extra = '') => `<li><button class="prow" ${attrs}><span class="tile-ic">${icon(ic)}</span><span class="grow">${label}</span>${extra}${icon('chevron')}</button></li>`;
+    return `<div class="profile-head"><span class="avatar-xl" aria-hidden="true">${esc(initials(u.name))}</span><div><h1>${esc(u.name)}</h1>${p ? planChip(p) : '<span class="small muted">Sin plan</span>'}</div></div>
+      <ul class="plist">
+        ${row('data-act="nav" data-view="bonos"', 'card', 'Mis bonos', `<span class="small muted">${active.length ? `${active.length} activo${active.length > 1 ? 's' : ''}` : 'Ninguno activo'}</span>`)}
+        ${p?.individual ? row('data-act="nav" data-view="personal"', 'user', 'Entreno personal') : ''}
+        ${row('data-act="nav" data-view="news"', 'news', 'Noticias del centro')}
+        ${row('data-act="notifs"', 'bell', 'Avisos', n ? `<span class="count" aria-label="${n} sin leer">${n}</span>` : '')}
+        ${row('data-act="account"', 'lock', 'Cambiar contraseña')}
+        ${canInstall() ? row('data-act="install"', 'phone', 'Instalar la app en el móvil') : ''}
+      </ul>
+      <button class="btn danger block" data-act="logout">Cerrar sesión</button>
+      <p class="small muted center" style="margin-top:1rem">¿Dudas con tu plan o tus bonos? Pregunta en recepción.</p>`;
+  },
+
   /* ---------------- ADMINISTRACIÓN ---------------- */
   'admin-home'() {
     const today = todayISO();
@@ -553,7 +646,8 @@ const VIEWS = {
     const pendingBonos = S.userBonos.filter(b => !b.paid);
     const debt = pending.reduce((t, a) => t + num(a.price), 0) + pendingBonos.reduce((t, b) => t + num(b.price), 0);
     const setup = !S.templates.length || !S.monitors.length || !clients().length;
-    return `${installBanner()}<h1>${esc(fmtLong(today))}</h1>
+    return `${installBanner()}<div class="hello"><div><p class="eyebrow">${esc(fmtLong(today))}</p><h1>Panel</h1></div>${bellInline()}</div>
+      <div class="quick"><button class="btn gold" data-act="new-session">${icon('plus')}Nueva sesión</button><button class="btn ghost" data-act="edit-user">${icon('users')}Alta de cliente</button></div>
       ${setup ? `<div class="notice"><b>Primeros pasos:</b> ${!S.monitors.length ? '1) añade los <button class="linkbtn" data-act="nav" data-view="admin-monitors">monitores</button> con su foto; ' : ''}${!S.templates.length ? '2) crea el <button class="linkbtn" data-act="nav" data-view="admin-template">horario semanal</button>; ' : ''}${!clients().length ? '3) da de alta a los <button class="linkbtn" data-act="nav" data-view="admin-users">clientes</button> con su plan y sus horas fijas.' : ''}</div>` : ''}
       <div class="stats">
         <div class="stat"><b>${clients().filter(u => u.active).length}</b><span>Clientes activos</span></div>
@@ -595,7 +689,7 @@ const VIEWS = {
     return `<div class="section-head"><h1 style="margin:0">Horario semanal fijo</h1>
       <div class="row"><button class="btn ghost sm" data-act="nav" data-view="admin-schedule">← Volver al horario</button><button class="btn sm" data-act="edit-template">Añadir clase</button></div></div>
       <p class="muted small">Estas clases se repiten todas las semanas. Los cambios se aplican a las sesiones futuras.</p>
-      <div class="table-wrap"><table><thead><tr><th>Día</th><th>Hora</th><th>Clase</th><th>Monitor</th><th>Plazas</th><th>Fijos</th><th><span class="sr-only">Acciones</span></th></tr></thead><tbody>
+      <div class="table-wrap" tabindex="0"><table><thead><tr><th>Día</th><th>Hora</th><th>Clase</th><th>Monitor</th><th>Plazas</th><th>Fijos</th><th><span class="sr-only">Acciones</span></th></tr></thead><tbody>
       ${rows.map(t => {
         const fixed = S.users.filter(u => u.active && u.fixedSlots.some(f => f.weekday === t.weekday && f.time === t.time)).length;
         return `<tr><td>${DAYS[t.weekday - 1]}</td><td>${t.time}</td><td>${esc(t.title)}</td><td>${esc(monitorOf(t.monitorId)?.name || '—')}</td><td class="num">${t.capacity}</td><td class="num">${fixed}</td>
@@ -605,9 +699,9 @@ const VIEWS = {
 
   'admin-users'() {
     const list = [...S.users].sort((a, b) => (a.role === b.role ? a.name.localeCompare(b.name) : a.role === 'admin' ? -1 : 1));
-    return `<div class="section-head"><h1 style="margin:0">Usuarios</h1><button class="btn sm" data-act="edit-user">Alta de usuario</button></div>
+    return `<div class="section-head"><h1 style="margin:0">Clientes</h1><button class="btn sm" data-act="edit-user">Alta de cliente</button></div>
       <div class="field"><input type="search" aria-label="Buscar usuarios" placeholder="Buscar por nombre, email o teléfono…" data-filter="users"></div>
-      <div class="table-wrap"><table><thead><tr><th>Nombre</th><th>Plan</th><th>Horas fijas</th><th>Bonos</th><th>Estado</th><th><span class="sr-only">Acciones</span></th></tr></thead><tbody>
+      <div class="table-wrap" tabindex="0"><table><thead><tr><th>Nombre</th><th>Plan</th><th>Horas fijas</th><th>Bonos</th><th>Estado</th><th><span class="sr-only">Acciones</span></th></tr></thead><tbody>
       ${list.map(u => {
         const bonos = S.userBonos.filter(b => b.userId === u.id && b.remaining > 0 && (!b.expiresAt || b.expiresAt >= todayISO()));
         return `<tr data-search="${esc((u.name + ' ' + u.email + ' ' + u.phone).toLowerCase())}">
@@ -637,7 +731,7 @@ const VIEWS = {
     const tab = (id, l) => `<button class="btn sm ${f === id ? '' : 'ghost'}" data-act="appt-filter" data-f="${id}">${l}</button>`;
     return `<div class="section-head"><h1 style="margin:0">Citas</h1><button class="btn sm" data-act="admin-new-appt">Nueva cita</button></div>
       <div class="row" style="margin-bottom:1rem">${tab('proximas', 'Próximas')}${tab('pendientes', 'Pendientes de cobro')}${tab('pasadas', 'Pasadas (60 días)')}</div>
-      <div class="table-wrap"><table><thead><tr><th>Fecha</th><th>Hora</th><th>Servicio</th><th>Cliente</th><th>Importe</th><th>Pago</th><th><span class="sr-only">Acciones</span></th></tr></thead><tbody>
+      <div class="table-wrap" tabindex="0"><table><thead><tr><th>Fecha</th><th>Hora</th><th>Servicio</th><th>Cliente</th><th>Importe</th><th>Pago</th><th><span class="sr-only">Acciones</span></th></tr></thead><tbody>
       ${list.map(a => `<tr><td>${fmtDate(a.date)}</td><td>${a.time}</td><td>${esc(a.serviceName)}</td><td>${esc(userName(a.userId))}</td>
         <td class="num">${a.userBonoId ? '—' : money(a.price)}</td><td>${payBadge(a)}</td>
         <td class="row">${!a.paid && !a.userBonoId ? `<button class="btn sm" data-act="appt-paid" data-id="${a.id}">Cobrado</button>` : ''}
@@ -648,12 +742,12 @@ const VIEWS = {
   'admin-bonos'() {
     return `<div class="section-head"><h1 style="margin:0">Bonos</h1><button class="btn sm" data-act="edit-bonotype">Nuevo tipo de bono</button></div>
       <p class="muted small">Un bono es un paquete de usos: de quiromasaje, de presoterapia o de sesiones de entreno extra (se gastan cuando el cliente supera su cupo semanal o no tiene plan). Para venderlo, entra en el usuario${payable() ? '; los clientes también pueden comprarlo online' : ''}.</p>
-      <div class="table-wrap"><table><thead><tr><th>Bono</th><th>Para</th><th>Usos</th><th>Precio</th><th>Validez</th><th><span class="sr-only">Acciones</span></th></tr></thead><tbody>
+      <div class="table-wrap" tabindex="0"><table><thead><tr><th>Bono</th><th>Para</th><th>Usos</th><th>Precio</th><th>Validez</th><th><span class="sr-only">Acciones</span></th></tr></thead><tbody>
       ${S.bonoTypes.map(t => `<tr><td><b>${esc(t.name)}</b></td><td>${esc(scopeLabel(t.scope))}</td><td class="num">${t.uses}</td><td class="num">${money(t.price)}</td>
         <td>${t.validityDays ? `${t.validityDays} días` : 'Sin caducidad'}</td><td><button class="btn ghost sm" data-act="edit-bonotype" data-id="${t.id}">Editar</button></td></tr>`).join('') || '<tr><td colspan="6" class="muted">No hay tipos de bono.</td></tr>'}
       </tbody></table></div>
       <div class="section"><h2>Bonos vendidos</h2>
-      <div class="table-wrap"><table><thead><tr><th>Cliente</th><th>Bono</th><th>Quedan</th><th>Caduca</th><th>Pago</th><th><span class="sr-only">Acciones</span></th></tr></thead><tbody>
+      <div class="table-wrap" tabindex="0"><table><thead><tr><th>Cliente</th><th>Bono</th><th>Quedan</th><th>Caduca</th><th>Pago</th><th><span class="sr-only">Acciones</span></th></tr></thead><tbody>
       ${S.userBonos.map(b => `<tr><td>${esc(userName(b.userId))}</td><td>${esc(b.name)}</td><td class="num">${b.remaining}/${b.total}</td>
         <td>${b.expiresAt ? (b.expiresAt < todayISO() ? '<span class="badge bad">Caducado</span>' : fmtDate(b.expiresAt)) : '—'}</td>
         <td>${b.paid ? '<span class="badge ok">Pagado</span>' : `<span class="badge warn">Pendiente ${money(b.price)}</span>`}</td>
@@ -681,12 +775,12 @@ const VIEWS = {
         <div class="actions"><button class="btn">Guardar ajustes</button></div>
       </form>
       <div class="section"><div class="section-head"><h2>Planes</h2><button class="btn sm" data-act="edit-plan">Nuevo plan</button></div>
-      <div class="table-wrap"><table><thead><tr><th>Plan</th><th>Sesiones/semana</th><th>Entreno personal</th><th>Clientes</th><th><span class="sr-only">Acciones</span></th></tr></thead><tbody>
+      <div class="table-wrap" tabindex="0"><table><thead><tr><th>Plan</th><th>Sesiones/semana</th><th>Entreno personal</th><th>Clientes</th><th><span class="sr-only">Acciones</span></th></tr></thead><tbody>
       ${S.plans.map(p => `<tr><td>${planChip(p)}</td><td>${p.weekly == null ? 'Ilimitado' : p.weekly}</td><td>${p.individual ? 'Sí' : 'No'}</td>
         <td class="num">${S.users.filter(u => u.planId === p.id).length}</td><td><button class="btn ghost sm" data-act="edit-plan" data-id="${p.id}">Editar</button></td></tr>`).join('')}
       </tbody></table></div></div>
       <div class="section"><div class="section-head"><h2>Servicios</h2><button class="btn sm" data-act="edit-service">Nuevo servicio</button></div>
-      <div class="table-wrap"><table><thead><tr><th>Servicio</th><th>Precio</th><th>Duración</th><th><span class="sr-only">Acciones</span></th></tr></thead><tbody>
+      <div class="table-wrap" tabindex="0"><table><thead><tr><th>Servicio</th><th>Precio</th><th>Duración</th><th><span class="sr-only">Acciones</span></th></tr></thead><tbody>
       ${S.services.map(s => `<tr><td>${esc(s.name)}</td><td class="num">${money(s.price)}</td><td>${s.duration} min</td><td><button class="btn ghost sm" data-act="edit-service" data-id="${s.id}">Editar</button></td></tr>`).join('')}
       </tbody></table></div></div>`;
   },
@@ -845,7 +939,7 @@ function modalUser(id) {
         ${field('Tipo', `<select name="role">${options([['cliente', 'Cliente'], ['admin', 'Administración']], u.role)}</select>`)}
         ${field('Plan', `<select name="planId">${options(S.plans.map(p => [p.id, `${p.name} · ${weeklyLabel(p)}${p.individual ? ' · personal' : ''}`]), u.planId, { empty: 'Sin plan (solo bonos)' })}</select>`)}
       </div>
-      ${id ? '' : '<p class="small muted">Dale al cliente su email y esta contraseña; podrá cambiarla desde la app, en «Mi cuenta» (arriba a la derecha).</p>'}
+      ${id ? '' : '<p class="small muted">Dale al cliente su email y esta contraseña; podrá cambiarla desde la app: en el móvil, en «Perfil»; en el ordenador, en «Mi cuenta» (arriba a la derecha).</p>'}
       <label class="check"><input type="checkbox" name="active" ${u.active ? 'checked' : ''}> Usuario activo (si lo desmarcas no podrá entrar ni reservar)</label>
       <fieldset class="group field" style="margin-top:.75rem"><legend>Horas fijas (se le reservan automáticamente cada semana)</legend>
         ${slots.length ? `<div class="checks">${checks}</div>` : '<p class="muted small">Crea primero el horario semanal.</p>'}</fieldset>
@@ -977,6 +1071,16 @@ function modalNotifs() {
     <p class="small muted" style="margin-top:1rem">Aquí te avisamos de recordatorios (24 h antes), plazas liberadas de la lista de espera, cambios y cancelaciones.</p>`);
 }
 
+function modalMore() {
+  const tile = (view, ic, label) => `<button class="tile" data-act="nav" data-view="${view}"><span class="tile-ic">${icon(ic)}</span><span>${label}</span></button>`;
+  openModal(`${modalHead('Más secciones')}
+    <div class="tiles" style="margin-top:0">${tile('admin-monitors', 'coach', 'Monitores')}${tile('admin-bonos', 'card', 'Bonos')}${tile('admin-news', 'news', 'Noticias')}${tile('admin-settings', 'gear', 'Ajustes')}</div>
+    <ul class="plist" style="margin:1rem 0 0">
+      <li><button class="prow" data-act="account"><span class="tile-ic">${icon('user')}</span><span class="grow">Mi cuenta</span><span class="small muted">Contraseña</span>${icon('chevron')}</button></li>
+      <li><button class="prow" data-act="logout"><span class="tile-ic">${icon('logout')}</span><span class="grow">Cerrar sesión</span></button></li>
+    </ul>`, 'sheet');
+}
+
 function modalAccount() {
   const u = me();
   openModal(`${modalHead('Mi cuenta')}
@@ -993,7 +1097,9 @@ function modalAccount() {
  * EVENTOS: clics
  * ========================================================================= */
 const ACTIONS = {
-  logout: async () => { await sb.auth.signOut(); },
+  logout: async () => { closeModal(); await sb.auth.signOut(); },
+  more: () => modalMore(),
+  'book-day': d => { ui.bookDay = d.d; render(); },
   'auth-view': d => { ui.auth = d.v; render(); },
   nav: d => { ui.view = d.view; closeModal(); render(); window.scrollTo(0, 0); },
   week: d => { ui.week = addDays(ui.week, num(d.d)); act(async () => {}); },
@@ -1265,6 +1371,11 @@ document.addEventListener('click', e => {
   const f = ACTIONS[el.dataset.act];
   if (f) { e.preventDefault(); f(el.dataset, el); }
 });
+// Mientras se escribe en un campo, la barra inferior se oculta para no tapar el formulario
+// (se recalcula también al repintar: si el campo enfocado desaparece, el navegador no avisa de que pierde el foco)
+function syncTyping() { document.body.classList.toggle('typing', !!document.activeElement?.matches?.(TYPING)); }
+document.addEventListener('focusin', syncTyping);
+document.addEventListener('focusout', () => setTimeout(syncTyping, 0));
 // Enter o Espacio sobre una tarjeta clicable (role="button") hace lo mismo que pulsarla
 document.addEventListener('keydown', e => {
   if (e.key !== 'Enter' && e.key !== ' ') return;
