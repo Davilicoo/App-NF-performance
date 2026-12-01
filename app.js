@@ -361,8 +361,8 @@ function modalInstallIOS() {
  * PANTALLAS DE ACCESO
  * ========================================================================= */
 function renderAuth() {
-  const box = (title, body) => `<div class="login"><div class="logo-big">${logoHTML(true)}<h1 style="margin-top:.75rem">${esc(S.settings.centerName)}</h1></div>
-    <div class="card"><h2>${title}</h2>${body}</div></div>`;
+  const box = (title, body) => `<main class="login"><div class="logo-big">${logoHTML(true)}<h1 style="margin-top:.75rem">${esc(S.settings.centerName)}</h1></div>
+    <div class="card"><h2>${title}</h2>${body}</div></main>`;
   let html;
   if (!ui.hasAdmin) {
     html = box('Puesta en marcha', `<p class="small muted">Todavía no hay cuenta de administración. Crea la tuya con el código de puesta en marcha que te ha dado quien instaló la app. Solo sirve una vez.</p>
@@ -388,8 +388,8 @@ function renderAuth() {
 }
 
 function renderNoAccess() {
-  $('#app').innerHTML = `<div class="login"><div class="logo-big">${logoHTML(true)}</div><div class="card"><h2>Cuenta no activa</h2>
-    <p>Tu cuenta no está dada de alta o está desactivada. Habla con el centro.</p><div class="actions"><button class="btn" data-act="logout">Salir</button></div></div></div>`;
+  $('#app').innerHTML = `<main class="login"><div class="logo-big">${logoHTML(true)}</div><div class="card"><h2>Cuenta no activa</h2>
+    <p>Tu cuenta no está dada de alta o está desactivada. Habla con el centro.</p><div class="actions"><button class="btn" data-act="logout">Salir</button></div></div></main>`;
 }
 
 /* =========================================================================
@@ -446,18 +446,18 @@ const VIEWS = {
     const pct = p?.weekly ? Math.min(100, used / p.weekly * 100) : 0;
     const notes = S.notifications.filter(x => !x.readAt).slice(0, 3);
     return `${installBanner()}<div class="hello"><h1><small>${esc(S.settings.centerName)}</small>Hola, ${esc(u.name.split(' ')[0])}</h1></div>
-    ${notes.length ? `<div class="card" style="margin-bottom:1rem;border-color:var(--brand)"><div class="row spread"><h3 style="margin:0">Avisos nuevos</h3><button class="linkbtn small" data-act="notifs">Ver todos</button></div>
+    ${notes.length ? `<div class="card" style="margin-bottom:1rem;border-color:var(--brand)"><div class="row spread"><h2 class="h3" style="margin:0">Avisos nuevos</h2><button class="linkbtn small" data-act="notifs">Ver todos</button></div>
       <ul class="list">${notes.map(x => `<li><span class="grow"><b>${esc(x.title)}</b><br><span class="small">${esc(x.body)}</span></span></li>`).join('')}</ul></div>` : ''}
     <div class="grid">
       <div class="card">
-        <div class="row spread"><h3 style="margin:0">Tu plan</h3>${planChip(p)}</div>
+        <div class="row spread"><h2 class="h3" style="margin:0">Tu plan</h2>${planChip(p)}</div>
         <p class="muted small" style="margin:.4rem 0">${esc(weeklyLabel(p))}${p?.individual ? ' · incluye entreno personal' : ''}</p>
         ${p?.weekly ? `<b>${used} de ${p.weekly}</b> sesiones usadas esta semana<div class="bar"><i style="width:${pct}%"></i></div>` : p ? `<b>${used}</b> sesiones esta semana` : '<p class="small">Pide en recepción que te asignen un plan o un bono.</p>'}
         ${u.fixedSlots.length ? `<p class="small" style="margin-top:.75rem"><b>Horas fijas:</b> ${u.fixedSlots.map(f => `${DAYS_SHORT[f.weekday - 1]} ${f.time}`).join(', ')}</p>` : ''}
         ${bonos.length ? `<p class="small"><b>Bonos:</b> ${bonos.map(b => `${esc(b.name)} (${b.remaining})`).join(', ')}</p>` : ''}
       </div>
       <div class="card">
-        <div class="row spread"><h3 style="margin:0">Próximas</h3><button class="linkbtn small" data-act="nav" data-view="mine">Ver todas</button></div>
+        <div class="row spread"><h2 class="h3" style="margin:0">Próximas</h2><button class="linkbtn small" data-act="nav" data-view="mine">Ver todas</button></div>
         ${upcoming.length ? `<ul class="list">${upcoming.map(x => `<li><span class="grow"><b>${esc(x.title)}</b><br><span class="small muted">${fmtDate(x.date)} · ${x.time}</span></span>${x.badge}</li>`).join('')}</ul>` : '<p class="muted small" style="margin-top:.5rem">No tienes nada reservado.</p>'}
         <div class="row" style="margin-top:.75rem"><button class="btn sm" data-act="nav" data-view="book">Reservar sesión</button></div>
       </div>
@@ -475,7 +475,7 @@ const VIEWS = {
     for (let i = 0; i < 7; i++) {
       const date = addDays(ui.week, i);
       const list = S.sessions.filter(s => s.date === date && s.kind === 'grupo').sort((a, b) => a.time.localeCompare(b.time));
-      html += `<section class="day ${date === today ? 'today' : ''}"><h3>${fmtDate(date)}</h3>${list.map(s => sessionCardClient(s, u)).join('') || '<div class="empty">Sin sesiones</div>'}</section>`;
+      html += `<section class="day ${date === today ? 'today' : ''}"><h2 class="h3">${fmtDate(date)}</h2>${list.map(s => sessionCardClient(s, u)).join('') || '<div class="empty">Sin sesiones</div>'}</section>`;
     }
     return html + '</div>';
   },
@@ -511,7 +511,7 @@ const VIEWS = {
       <div class="card">
         <div class="fields">${field('Día', `<input type="date" data-change="svc-date" min="${todayISO()}" value="${ui.svcDate}">`)}</div>
         ${bono ? `<p class="small"><span class="badge ok">Bono</span> Tienes ${bono.remaining} uso(s) en "${esc(bono.name)}".</p>` : ''}
-        <h3>Horas libres · ${fmtLong(ui.svcDate)}</h3>
+        <h2 class="h3">Horas libres · ${fmtLong(ui.svcDate)}</h2>
         ${slots.length ? `<div class="slots">${slots.map(t => `<button class="btn ghost sm" data-act="svc-slot" data-time="${t}">${t}</button>`).join('')}</div>` : '<p class="muted">No quedan huecos este día (o el centro está cerrado).</p>'}
       </div>`;
   },
@@ -527,7 +527,7 @@ const VIEWS = {
       <div class="card">
         <div class="fields">${field('Día', `<input type="date" data-change="personal-date" min="${todayISO()}" value="${ui.personalDate}">`)}</div>
         ${q.ok ? '' : `<p class="badge warn">${esc(q.reason)}</p>`}
-        <h3>Horas libres · ${fmtLong(ui.personalDate)}</h3>
+        <h2 class="h3">Horas libres · ${fmtLong(ui.personalDate)}</h2>
         ${hours.length ? `<div class="slots">${hours.map(t => `<button class="btn ghost sm" data-act="personal-slot" data-time="${t}" ${q.ok ? '' : 'disabled'}>${t}</button>`).join('')}</div>` : '<p class="muted">No hay horas libres este día.</p>'}
       </div>`;
   },
@@ -562,10 +562,10 @@ const VIEWS = {
         <div class="stat"><b>${money(debt)}</b><span>Pendiente de cobro</span></div>
       </div>
       <div class="grid">
-        <div class="card"><h3>Sesiones de hoy</h3>${sessions.length ? `<ul class="list">${sessions.map(s => `<li data-act="edit-session" data-id="${s.id}" style="cursor:pointer">
+        <div class="card"><h2 class="h3">Sesiones de hoy</h2>${sessions.length ? `<ul class="list">${sessions.map(s => `<li data-act="edit-session" data-id="${s.id}" style="cursor:pointer">
           <b style="width:3.2rem">${s.time}</b><span class="grow">${esc(s.title)} ${statusBadge(s)}<br><span class="small muted">${confirmedOf(s).map(b => esc(userName(b.userId))).join(', ') || 'Sin reservas'}</span></span>
           <span class="small muted">${s.taken}/${s.capacity}${s.waiting ? ` · ${s.waiting} en espera` : ''}</span></li>`).join('')}</ul>` : '<p class="muted">No hay sesiones hoy.</p>'}</div>
-        <div class="card"><h3>Citas de hoy</h3>${appts.length ? `<ul class="list">${appts.map(a => `<li><b style="width:3.2rem">${a.time}</b><span class="grow">${esc(a.serviceName)}<br><span class="small muted">${esc(userName(a.userId))}</span></span>${payBadge(a)}</li>`).join('')}</ul>` : '<p class="muted">No hay citas hoy.</p>'}</div>
+        <div class="card"><h2 class="h3">Citas de hoy</h2>${appts.length ? `<ul class="list">${appts.map(a => `<li><b style="width:3.2rem">${a.time}</b><span class="grow">${esc(a.serviceName)}<br><span class="small muted">${esc(userName(a.userId))}</span></span>${payBadge(a)}</li>`).join('')}</ul>` : '<p class="muted">No hay citas hoy.</p>'}</div>
       </div>`;
   },
 
@@ -577,14 +577,14 @@ const VIEWS = {
     for (let i = 0; i < 7; i++) {
       const date = addDays(ui.week, i);
       const list = S.sessions.filter(s => s.date === date).sort((a, b) => a.time.localeCompare(b.time));
-      html += `<section class="day ${date === today ? 'today' : ''}"><h3>${fmtDate(date)}</h3>${list.map(s => {
+      html += `<section class="day ${date === today ? 'today' : ''}"><h2 class="h3">${fmtDate(date)}</h2>${list.map(s => {
         const mon = monitorOf(s.monitorId);
         const who = s.kind === 'individual' ? confirmedOf(s).map(b => esc(userName(b.userId))).join(', ') : `${s.taken}/${s.capacity} plazas${s.waiting ? ` · ${s.waiting} en espera` : ''}`;
-        return `<article class="session clickable st-${s.status} k-${s.kind}" data-act="edit-session" data-id="${s.id}">
+        return `<div class="session clickable st-${s.status} k-${s.kind}" data-act="edit-session" data-id="${s.id}">
           <div class="s-time">${s.time}<small>${s.duration}'</small></div>
           <div><div class="s-title">${esc(s.title)} ${statusBadge(s)}</div>
           <div class="s-mon">${avatar(mon, 'sm')} ${esc(mon?.name || 'Sin monitor')}</div>
-          <div class="s-occ">${who}</div>${s.kind === 'grupo' ? `<div class="bar"><i style="width:${Math.min(100, s.taken / s.capacity * 100)}%"></i></div>` : ''}</div></article>`;
+          <div class="s-occ">${who}</div>${s.kind === 'grupo' ? `<div class="bar"><i style="width:${Math.min(100, s.taken / s.capacity * 100)}%"></i></div>` : ''}</div></div>`;
       }).join('') || '<div class="empty">Sin sesiones</div>'}</section>`;
     }
     return html + '</div>';
@@ -595,7 +595,7 @@ const VIEWS = {
     return `<div class="section-head"><h1 style="margin:0">Horario semanal fijo</h1>
       <div class="row"><button class="btn ghost sm" data-act="nav" data-view="admin-schedule">← Volver al horario</button><button class="btn sm" data-act="edit-template">Añadir clase</button></div></div>
       <p class="muted small">Estas clases se repiten todas las semanas. Los cambios se aplican a las sesiones futuras.</p>
-      <div class="table-wrap"><table><thead><tr><th>Día</th><th>Hora</th><th>Clase</th><th>Monitor</th><th>Plazas</th><th>Fijos</th><th></th></tr></thead><tbody>
+      <div class="table-wrap"><table><thead><tr><th>Día</th><th>Hora</th><th>Clase</th><th>Monitor</th><th>Plazas</th><th>Fijos</th><th><span class="sr-only">Acciones</span></th></tr></thead><tbody>
       ${rows.map(t => {
         const fixed = S.users.filter(u => u.active && u.fixedSlots.some(f => f.weekday === t.weekday && f.time === t.time)).length;
         return `<tr><td>${DAYS[t.weekday - 1]}</td><td>${t.time}</td><td>${esc(t.title)}</td><td>${esc(monitorOf(t.monitorId)?.name || '—')}</td><td class="num">${t.capacity}</td><td class="num">${fixed}</td>
@@ -607,7 +607,7 @@ const VIEWS = {
     const list = [...S.users].sort((a, b) => (a.role === b.role ? a.name.localeCompare(b.name) : a.role === 'admin' ? -1 : 1));
     return `<div class="section-head"><h1 style="margin:0">Usuarios</h1><button class="btn sm" data-act="edit-user">Alta de usuario</button></div>
       <div class="field"><input type="search" aria-label="Buscar usuarios" placeholder="Buscar por nombre, email o teléfono…" data-filter="users"></div>
-      <div class="table-wrap"><table><thead><tr><th>Nombre</th><th>Plan</th><th>Horas fijas</th><th>Bonos</th><th>Estado</th><th></th></tr></thead><tbody>
+      <div class="table-wrap"><table><thead><tr><th>Nombre</th><th>Plan</th><th>Horas fijas</th><th>Bonos</th><th>Estado</th><th><span class="sr-only">Acciones</span></th></tr></thead><tbody>
       ${list.map(u => {
         const bonos = S.userBonos.filter(b => b.userId === u.id && b.remaining > 0 && (!b.expiresAt || b.expiresAt >= todayISO()));
         return `<tr data-search="${esc((u.name + ' ' + u.email + ' ' + u.phone).toLowerCase())}">
@@ -637,7 +637,7 @@ const VIEWS = {
     const tab = (id, l) => `<button class="btn sm ${f === id ? '' : 'ghost'}" data-act="appt-filter" data-f="${id}">${l}</button>`;
     return `<div class="section-head"><h1 style="margin:0">Citas</h1><button class="btn sm" data-act="admin-new-appt">Nueva cita</button></div>
       <div class="row" style="margin-bottom:1rem">${tab('proximas', 'Próximas')}${tab('pendientes', 'Pendientes de cobro')}${tab('pasadas', 'Pasadas (60 días)')}</div>
-      <div class="table-wrap"><table><thead><tr><th>Fecha</th><th>Hora</th><th>Servicio</th><th>Cliente</th><th>Importe</th><th>Pago</th><th></th></tr></thead><tbody>
+      <div class="table-wrap"><table><thead><tr><th>Fecha</th><th>Hora</th><th>Servicio</th><th>Cliente</th><th>Importe</th><th>Pago</th><th><span class="sr-only">Acciones</span></th></tr></thead><tbody>
       ${list.map(a => `<tr><td>${fmtDate(a.date)}</td><td>${a.time}</td><td>${esc(a.serviceName)}</td><td>${esc(userName(a.userId))}</td>
         <td class="num">${a.userBonoId ? '—' : money(a.price)}</td><td>${payBadge(a)}</td>
         <td class="row">${!a.paid && !a.userBonoId ? `<button class="btn sm" data-act="appt-paid" data-id="${a.id}">Cobrado</button>` : ''}
@@ -648,12 +648,12 @@ const VIEWS = {
   'admin-bonos'() {
     return `<div class="section-head"><h1 style="margin:0">Bonos</h1><button class="btn sm" data-act="edit-bonotype">Nuevo tipo de bono</button></div>
       <p class="muted small">Un bono es un paquete de usos: de quiromasaje, de presoterapia o de sesiones de entreno extra (se gastan cuando el cliente supera su cupo semanal o no tiene plan). Para venderlo, entra en el usuario${payable() ? '; los clientes también pueden comprarlo online' : ''}.</p>
-      <div class="table-wrap"><table><thead><tr><th>Bono</th><th>Para</th><th>Usos</th><th>Precio</th><th>Validez</th><th></th></tr></thead><tbody>
+      <div class="table-wrap"><table><thead><tr><th>Bono</th><th>Para</th><th>Usos</th><th>Precio</th><th>Validez</th><th><span class="sr-only">Acciones</span></th></tr></thead><tbody>
       ${S.bonoTypes.map(t => `<tr><td><b>${esc(t.name)}</b></td><td>${esc(scopeLabel(t.scope))}</td><td class="num">${t.uses}</td><td class="num">${money(t.price)}</td>
         <td>${t.validityDays ? `${t.validityDays} días` : 'Sin caducidad'}</td><td><button class="btn ghost sm" data-act="edit-bonotype" data-id="${t.id}">Editar</button></td></tr>`).join('') || '<tr><td colspan="6" class="muted">No hay tipos de bono.</td></tr>'}
       </tbody></table></div>
       <div class="section"><h2>Bonos vendidos</h2>
-      <div class="table-wrap"><table><thead><tr><th>Cliente</th><th>Bono</th><th>Quedan</th><th>Caduca</th><th>Pago</th><th></th></tr></thead><tbody>
+      <div class="table-wrap"><table><thead><tr><th>Cliente</th><th>Bono</th><th>Quedan</th><th>Caduca</th><th>Pago</th><th><span class="sr-only">Acciones</span></th></tr></thead><tbody>
       ${S.userBonos.map(b => `<tr><td>${esc(userName(b.userId))}</td><td>${esc(b.name)}</td><td class="num">${b.remaining}/${b.total}</td>
         <td>${b.expiresAt ? (b.expiresAt < todayISO() ? '<span class="badge bad">Caducado</span>' : fmtDate(b.expiresAt)) : '—'}</td>
         <td>${b.paid ? '<span class="badge ok">Pagado</span>' : `<span class="badge warn">Pendiente ${money(b.price)}</span>`}</td>
@@ -681,12 +681,12 @@ const VIEWS = {
         <div class="actions"><button class="btn">Guardar ajustes</button></div>
       </form>
       <div class="section"><div class="section-head"><h2>Planes</h2><button class="btn sm" data-act="edit-plan">Nuevo plan</button></div>
-      <div class="table-wrap"><table><thead><tr><th>Plan</th><th>Sesiones/semana</th><th>Entreno personal</th><th>Clientes</th><th></th></tr></thead><tbody>
+      <div class="table-wrap"><table><thead><tr><th>Plan</th><th>Sesiones/semana</th><th>Entreno personal</th><th>Clientes</th><th><span class="sr-only">Acciones</span></th></tr></thead><tbody>
       ${S.plans.map(p => `<tr><td>${planChip(p)}</td><td>${p.weekly == null ? 'Ilimitado' : p.weekly}</td><td>${p.individual ? 'Sí' : 'No'}</td>
         <td class="num">${S.users.filter(u => u.planId === p.id).length}</td><td><button class="btn ghost sm" data-act="edit-plan" data-id="${p.id}">Editar</button></td></tr>`).join('')}
       </tbody></table></div></div>
       <div class="section"><div class="section-head"><h2>Servicios</h2><button class="btn sm" data-act="edit-service">Nuevo servicio</button></div>
-      <div class="table-wrap"><table><thead><tr><th>Servicio</th><th>Precio</th><th>Duración</th><th></th></tr></thead><tbody>
+      <div class="table-wrap"><table><thead><tr><th>Servicio</th><th>Precio</th><th>Duración</th><th><span class="sr-only">Acciones</span></th></tr></thead><tbody>
       ${S.services.map(s => `<tr><td>${esc(s.name)}</td><td class="num">${money(s.price)}</td><td>${s.duration} min</td><td><button class="btn ghost sm" data-act="edit-service" data-id="${s.id}">Editar</button></td></tr>`).join('')}
       </tbody></table></div></div>`;
   },
@@ -765,7 +765,7 @@ function newsList(limit, admin = false) {
   if (limit) list = list.slice(0, limit);
   if (!list.length) return '<p class="muted">Todavía no hay noticias.</p>';
   return `<div class="news">${list.map(n => `<article class="${n.pinned ? 'pinned' : ''}">${n.image ? `<img src="${esc(n.image)}" alt="">` : ''}
-    <div class="nbody"><div class="row spread"><h3 style="margin:0">${esc(n.title)}</h3>${n.pinned ? '<span class="badge">Fijada</span>' : ''}</div>
+    <div class="nbody"><div class="row spread"><${limit ? 'h3' : 'h2 class="h3"'} style="margin:0">${esc(n.title)}</${limit ? 'h3' : 'h2'}>${n.pinned ? '<span class="badge">Fijada</span>' : ''}</div>
     <p class="small muted" style="margin:.2rem 0 .6rem">${fmtLong(n.date)}</p><p>${esc(n.body)}</p>
     ${admin ? `<button class="btn ghost sm" data-act="edit-news" data-id="${n.id}">Editar</button>` : ''}</div></article>`).join('')}</div>`;
 }
@@ -1323,7 +1323,7 @@ async function enterApp(user) {
     }
   } catch (e) {
     console.error(e);
-    $('#app').innerHTML = `<div class="login"><div class="card"><h2>No se ha podido cargar</h2><p>${esc(errMsg(e))}</p><div class="actions"><button class="btn" onclick="location.reload()">Reintentar</button></div></div></div>`;
+    $('#app').innerHTML = `<main class="login"><div class="card"><h2>No se ha podido cargar</h2><p>${esc(errMsg(e))}</p><div class="actions"><button class="btn" onclick="location.reload()">Reintentar</button></div></div></main>`;
   }
 }
 
