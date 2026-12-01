@@ -1,7 +1,7 @@
 /* Service worker de NF Performance: permite instalar la app y que abra aunque la red vaya lenta.
  * Estrategia "primero la red": siempre se intenta descargar la versión nueva; la copia guardada
  * solo se usa si no hay conexión. Las llamadas al servidor (Supabase) nunca se guardan. */
-const CACHE = 'nf-v1';
+const CACHE = 'nf-v2';
 const SHELL = [
   '/', '/index.html', '/styles.css', '/app.js', '/config.js', '/vendor/supabase-2.49.4.js', '/manifest.webmanifest',
   '/assets/logo.png', '/assets/favicon.png', '/assets/icon-192.png',

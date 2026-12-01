@@ -3,7 +3,7 @@
 Una aplicación web para gestionar los clientes, los planes, el horario de entrenos, las citas de quiromasaje y presoterapia, los bonos, la lista de espera, los avisos, el pago online y el mural de noticias.
 
 - **Frontend**: HTML, CSS y JavaScript sin compilación (`index.html`, `styles.css`, `app.js`). Se publica tal cual en Netlify o en cualquier hosting estático.
-- **Servidor**: Supabase (proyecto `nf-performance`, región París). Incluye la base de datos, el login con email y contraseña, las reglas de negocio y las funciones del servidor.
+- **Servidor**: Supabase (proyecto `nf-performance`, región Londres). Incluye la base de datos, el login con email y contraseña, las reglas de negocio y las funciones del servidor.
 - **Pagos**: Stripe Checkout (tarjeta, Apple Pay y Google Pay). Está **desactivado** hasta que configures tus claves.
 
 ## Puesta en marcha (lo que tienes que hacer tú)
@@ -23,7 +23,7 @@ Al abrir la app por primera vez aparece **«Puesta en marcha»**. Para crear la 
 1. Crea una cuenta en stripe.com y actívala (te pedirán datos fiscales y bancarios).
 2. En Stripe → *Developers → API keys*, copia la **Secret key** (`sk_live_…`, o `sk_test_…` para hacer pruebas).
 3. En Stripe → *Developers → Webhooks → Add endpoint*:
-   - URL: `https://gjgfhtelkrvfqsctleoz.supabase.co/functions/v1/stripe-webhook`
+   - URL: `https://rtkyjmtxevzxcvugcxoo.supabase.co/functions/v1/stripe-webhook`
    - Eventos: `checkout.session.completed` y `checkout.session.async_payment_succeeded`
    - Copia el **Signing secret** (`whsec_…`).
 4. En Supabase → *Edge Functions → Secrets*, añade:
